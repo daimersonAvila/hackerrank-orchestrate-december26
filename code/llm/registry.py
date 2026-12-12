@@ -31,6 +31,16 @@ _NO_SAMPLING = {"anthropic"}  # current Anthropic API accepts no temperature
 
 
 # --------------------------------------------------------------------------- config schema
+class FallbackPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    profiles: list[str] = Field(min_length=1)  # tried in order after this profile fails
+    # named "triggers" (not "on"): YAML 1.1 parses a bare `on:` key as the boolean True
+    triggers: list[Literal["rate_limit", "transient", "invalid_output", "auth", "context_length", "bad_request"]] = \
+        Field(default_factory=lambda: ["rate_limit", "transient", "invalid_output"])
+    cooldown_s: float = Field(60.0, ge=0)
+
+
 class Profile(BaseModel):
     model_config = ConfigDict(extra="forbid")  # typos in models.yaml fail loudly
 
@@ -45,6 +55,7 @@ class Profile(BaseModel):
     cache: bool | None = None  # wrap in CachedClient (uses defaults.cache_dir)
     client: dict[str, Any] = Field(default_factory=dict)  # adapter constructor options
     options: dict[str, Any] = Field(default_factory=dict)  # default per-call options sent with chat()
+    fallback: FallbackPolicy | None = None  # switch to other profiles after max_retries failures
     description: str = ""
 
 
@@ -103,6 +114,17 @@ def load_env_file(path: Path = DEFAULT_ENV_FILE) -> None:
             os.environ.setdefault(key, value)
 
 
+def _check_fallbacks(cfg: "ModelsConfig") -> None:
+    for name, p in cfg.profiles.items():
+        if not p.fallback:
+            continue
+        for target in p.fallback.profiles:
+            if target not in cfg.profiles:
+                raise ValueError(f"Profile {name!r}: fallback {target!r} is not a defined profile")
+            if target == name:
+                raise ValueError(f"Profile {name!r}: cannot fall back to itself")
+
+
 def load_config(path: Path | None = None) -> ModelsConfig:
     import yaml
 
@@ -111,6 +133,7 @@ def load_config(path: Path | None = None) -> ModelsConfig:
         raise FileNotFoundError(f"Model config not found: {path} (set LLM_CONFIG or create config/models.yaml)")
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     cfg = ModelsConfig.model_validate(data)
+    _check_fallbacks(cfg)
     for name, p in cfg.profiles.items():
         if p.provider in _NO_SAMPLING and p.temperature is not None:
             warnings.warn(f"Profile {name!r}: {p.provider} does not accept temperature; it will not be sent",
@@ -147,7 +170,30 @@ def profile(name: str) -> Profile:
 # --------------------------------------------------------------------------- public API
 def get_client(profile_name: str, **overrides: Any) -> LLMClient:
     """Client for a named profile. One shared instance per profile (shared retries,
-    concurrency limit and usage ledger) unless overrides are given."""
+    concurrency limit and usage ledger) unless overrides are given. Profiles with a
+    `fallback` policy return a FallbackClient over the shared instances of their chain;
+    pass no_fallback=True to get the bare primary."""
+    overrides = dict(overrides)
+    no_fallback = overrides.pop("no_fallback", False)
+    p = profile(profile_name)
+    if not p.fallback or no_fallback:
+        return _bare_client(profile_name, overrides)
+    key = f"{profile_name}+fallback"
+    if not overrides and key in _clients:
+        return _clients[key]
+    from .fallback import FallbackClient
+
+    chain = [profile_name, *p.fallback.profiles]
+    members = [(n, (lambda n=n: _bare_client(n, overrides if n == profile_name else {}))) for n in chain]
+    client = FallbackClient(profile_name, members, on=tuple(p.fallback.triggers), cooldown_s=p.fallback.cooldown_s)
+    if not overrides:
+        with _lock:
+            client = _clients.setdefault(key, client)
+    return client
+
+
+def _bare_client(profile_name: str, overrides: dict[str, Any]) -> LLMClient:
+    """The profile's own client, without fallback (shared instance when there are no overrides)."""
     if not overrides and profile_name in _clients:
         return _clients[profile_name]
     cfg = get_config()

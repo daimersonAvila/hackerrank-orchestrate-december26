@@ -4,6 +4,7 @@ Event kinds, all sharing TraceBase fields:
   run_start  one per case: metadata about the request being solved
   llm_call   every LLMClient.chat() (agent turns, nested calls made inside tools, cache hits)
   tool_call  every tool the agent loop executed
+  fallback   a profile failed after its retries (or is cooling down) and the next profile took over
   run_end    one per case: status, totals, final answer
 
 llm_call.messages holds only the messages added since the previous llm_call of the same
@@ -17,7 +18,7 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field
 
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "1.1"  # 1.1: fallback event, run_end.fallbacks (1.0 files still read)
 
 
 class _Strict(BaseModel):
@@ -69,7 +70,7 @@ class TraceResponse(_Strict):
 
 
 class TraceBase(_Strict):
-    schema_version: Literal["1.0"] = SCHEMA_VERSION
+    schema_version: Literal["1.0", "1.1"] = SCHEMA_VERSION
     run_id: str
     case_id: str | None
     seq: int  # order within the file, starting at 1
@@ -116,6 +117,16 @@ class ToolCallEvent(TraceBase):
     duration_ms: int
 
 
+class FallbackEvent(TraceBase):
+    kind: Literal["fallback"] = "fallback"
+    from_profile: str
+    to_profile: str | None  # None: nothing left to try
+    trigger: Literal["rate_limit", "transient", "invalid_output", "auth", "context_length", "bad_request",
+                     "cooldown"]
+    error: TraceError | None  # the error that caused the switch (None for cooldown skips)
+    cooldown_remaining_s: float | None
+
+
 class RunEndEvent(TraceBase):
     kind: Literal["run_end"] = "run_end"
     status: Literal["ok", "error"]
@@ -123,6 +134,7 @@ class RunEndEvent(TraceBase):
     llm_calls: int
     tool_calls: int
     errors: int
+    fallbacks: int = 0
     usage: TraceUsage
     usage_by_profile: dict[str, TraceUsage]
     final_text: str | None
@@ -130,7 +142,8 @@ class RunEndEvent(TraceBase):
     error: TraceError | None
 
 
-TraceEvent = Annotated[Union[RunStartEvent, LLMCallEvent, ToolCallEvent, RunEndEvent], Field(discriminator="kind")]
+TraceEvent = Annotated[Union[RunStartEvent, LLMCallEvent, ToolCallEvent, FallbackEvent, RunEndEvent],
+                      Field(discriminator="kind")]
 
 
 class _EventLine(BaseModel):

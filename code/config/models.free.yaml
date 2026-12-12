@@ -31,6 +31,9 @@ profiles:
     # The sentinel below only fills history that has no signature (e.g. built by another client).
     client: {max_tokens_param: max_tokens, tool_schema_mode: compat,
              signature_fallback: skip_thought_signature_validator}
+    # After max_retries failures (429 quota, 5xx, invalid output) switch to agent_alt, whose model has
+    # its own daily quota; agent_main is skipped for cooldown_s, then tried again. Logged in traces.
+    fallback: {profiles: [agent_alt], cooldown_s: 300}
 
   vision:
     description: inspect_creative on the Gemini free tier (accepts images).

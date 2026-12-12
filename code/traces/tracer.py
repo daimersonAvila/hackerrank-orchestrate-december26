@@ -23,7 +23,7 @@ from pydantic import BaseModel
 
 from llm import ImagePart, LLMError, Message, observe
 
-from .schema import (LLMCallEvent, RunEndEvent, RunStartEvent, ToolCallEvent, TraceError, TraceMessage, TracePart,
+from .schema import (FallbackEvent, LLMCallEvent, RunEndEvent, RunStartEvent, ToolCallEvent, TraceError, TraceMessage, TracePart,
                      TraceResponse, TraceToolCall, TraceUsage)
 
 CODE_DIR = Path(__file__).resolve().parents[1]
@@ -81,6 +81,7 @@ class Tracer:
         self._parent: ContextVar[str | None] = ContextVar(f"parent_{id(self)}", default=None)
         self._llm_events: list[LLMCallEvent] = []
         self._tool_events = 0
+        self._fallbacks = 0
         self._errors = 0
         self._start = 0.0
         self._fh = None
@@ -114,7 +115,8 @@ class Tracer:
             self._write(RunEndEvent(
                 **self._base(step=None, parent=None), status="error" if exc else "ok",
                 duration_ms=int((time.monotonic() - self._start) * 1000), llm_calls=len(self._llm_events),
-                tool_calls=self._tool_events, errors=self._errors + (1 if exc else 0), usage=usage,
+                tool_calls=self._tool_events, errors=self._errors + (1 if exc else 0), fallbacks=self._fallbacks,
+                usage=usage,
                 usage_by_profile=by_profile, final_text=final.text if final else None,
                 final_parsed=final.parsed if final else None, error=_error(exc)))
         finally:
@@ -167,6 +169,15 @@ class Tracer:
             self._llm_events.append(event)
             self._errors += error is not None
         self._write(event)
+
+    def on_fallback(self, *, from_profile: str, to_profile: str | None, trigger: str, error: BaseException | None,
+                    cooldown_remaining_s: float | None) -> None:
+        with self._lock:
+            self._fallbacks += to_profile is not None
+        self._write(FallbackEvent(**self._base(), from_profile=from_profile, to_profile=to_profile, trigger=trigger,
+                                  error=_error(error),
+                                  cooldown_remaining_s=None if cooldown_remaining_s is None
+                                  else round(cooldown_remaining_s, 3)))
 
     def tool_call(self, *, call_id: str, name: str, arguments: dict[str, Any], ok: bool, result: str | None,
                   result_truncated: bool, images: list[str], error: str | None, duration_ms: int) -> None:

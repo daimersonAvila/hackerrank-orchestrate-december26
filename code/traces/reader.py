@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterator
 
-from .schema import LLMCallEvent, RunEndEvent, RunStartEvent, ToolCallEvent, TraceMessage, parse_event
+from .schema import FallbackEvent, LLMCallEvent, RunEndEvent, RunStartEvent, ToolCallEvent, TraceMessage, parse_event
 
 
 def iter_events(path: str | Path) -> Iterator:
@@ -30,6 +30,7 @@ class CaseTrace:
     end: RunEndEvent | None = None
     llm_calls: list[LLMCallEvent] = field(default_factory=list)
     tool_calls: list[ToolCallEvent] = field(default_factory=list)
+    fallbacks: list[FallbackEvent] = field(default_factory=list)
 
     @property
     def case_id(self) -> str | None:
@@ -58,6 +59,8 @@ def load_case(path: str | Path) -> CaseTrace:
             ct.llm_calls.append(e)
         elif isinstance(e, ToolCallEvent):
             ct.tool_calls.append(e)
+        elif isinstance(e, FallbackEvent):
+            ct.fallbacks.append(e)
     return ct
 
 

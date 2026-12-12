@@ -71,4 +71,5 @@ def judge_case(judge_profile: str, case_id: str, row: dict[str, str], findings: 
                            "rubric. The reference plan, when present, is one correct answer, not the only one. "
                            "Never reward length; check claims against the evidence."),
             Message.user(json.dumps(payload, ensure_ascii=False, default=str))]
-    return get_client(judge_profile).chat(msgs, response_schema=JudgeVerdict).parsed
+    # no_fallback: a fallback could land on the agent's own model and let it grade itself
+    return get_client(judge_profile, no_fallback=True).chat(msgs, response_schema=JudgeVerdict).parsed

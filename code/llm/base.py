@@ -377,6 +377,20 @@ def observe(observer: Any):
         _OBSERVERS.reset(token)
 
 
+def notify_fallback(**event: Any) -> None:
+    """Report a profile switch (see llm/fallback.py) to observers that implement on_fallback()."""
+    for obs in _OBSERVERS.get():
+        handler = getattr(obs, "on_fallback", None)
+        if handler is None:
+            continue
+        try:
+            handler(**event)
+        except Exception as e:  # noqa: BLE001 - tracing must never break a run
+            import warnings
+
+            warnings.warn(f"LLM observer {type(obs).__name__} failed: {e!r}", stacklevel=2)
+
+
 def notify_observers(**event: Any) -> None:
     for obs in _OBSERVERS.get():
         try:

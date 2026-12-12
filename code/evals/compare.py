@@ -61,6 +61,7 @@ class CaseResult:
     cost: float | None = None
     latency_ms: int = 0
     llm_calls: int = 0
+    fallbacks: int = 0
 
 
 @dataclass
@@ -92,7 +93,7 @@ def run_profile(prof: str, cases: list[str], judges: list[str], stamp: str, *, u
     assignment = assign_judge(prof, judges)
     res = ModelResult(prof, model_id(prof), assignment, run_id)
     print(f"\n== {prof} ({res.model}) on {len(cases)} cases; judge: {assignment.judge_profile or 'none'}")
-    rows, errors = run_cases(cases, prof, run_id, workers, trace_dir=trace_dir)
+    rows, errors = run_cases(cases, prof, run_id, workers, trace_dir=trace_dir, no_fallback=True)
     traces = load_run(trace_dir / run_id) if (trace_dir / run_id).exists() else {}
     pricing = load_pricing()
     for c in cases:
@@ -101,7 +102,7 @@ def run_profile(prof: str, cases: list[str], judges: list[str], stamp: str, *, u
         cr = CaseResult(c, det)
         if ct and ct.end:
             cr.tokens, cr.cost = _trace_costs(ct, pricing)
-            cr.latency_ms, cr.llm_calls = ct.end.duration_ms, ct.end.llm_calls
+            cr.latency_ms, cr.llm_calls, cr.fallbacks = ct.end.duration_ms, ct.end.llm_calls, ct.end.fallbacks
         if use_judge and assignment.independent and c in rows:
             jpath = trace_dir / f"{run_id}-judge" / f"{c}.jsonl"
             try:
@@ -169,6 +170,7 @@ def summarize(m: ModelResult) -> dict:
         "cost_usd": cost_total, "cost_per_request_usd": cost_total / n if cost_total is not None and n else None,
         "judge_tokens": m.judge_tokens,
         "judge_cost_usd": m.judge_cost if m.judge_cost_known and m.judge_tokens else (0.0 if not m.judge_tokens else None),
+        "fallbacks": sum(c.fallbacks for c in m.cases),
         "latency_mean_s": (_mean([c.latency_ms for c in m.cases]) or 0) / 1000,
         "latency_p95_s": (_p95([c.latency_ms for c in m.cases]) or 0) / 1000,
         "quality": _mean(per_case_quality),
@@ -198,7 +200,7 @@ CSV_FIELDS = ["profile", "model", "requests", "failed_pct", "budget_ok_pct", "el
               "guardrail_ok_pct", "guardrail_unverified", "decision_ok_pct", "retrieval_ok_pct", "evidence_valid",
               "evidence_coverage", "alloc_agreement", "funded_jaccard", "judge_profile", "judge_model",
               "judge_independent", "judged", "judge_score", "judge_pass_pct", "tokens_total", "tokens_per_request",
-              "cost_usd", "cost_per_request_usd", "judge_tokens", "judge_cost_usd", "latency_mean_s",
+              "cost_usd", "cost_per_request_usd", "judge_tokens", "judge_cost_usd", "fallbacks", "latency_mean_s",
               "latency_p95_s", "quality", "gate_passed"]
 
 
@@ -265,6 +267,7 @@ def write_reports(out: Path, summaries: list[dict], results: list[ModelResult], 
              ("Judge score (0-1)", "judge_score", {}), ("Judge pass", "judge_pass_pct", {"pct": True}),
              ("Tokens per request", "tokens_per_request", {"digits": 0}), ("Cost per request", "cost_per_request_usd", {"money": True}),
              ("Total cost (agent + vision)", "cost_usd", {"money": True}), ("Judge cost", "judge_cost_usd", {"money": True}),
+             ("Fallbacks to another profile (agent fallback disabled; vision may still fall back)", "fallbacks", {}),
              ("Latency mean (s)", "latency_mean_s", {}), ("Latency p95 (s)", "latency_p95_s", {}),
              ("Quality score", "quality", {"digits": 3}), ("Passed gate", "gate_passed", {})]
     for label, key, fmt in table:

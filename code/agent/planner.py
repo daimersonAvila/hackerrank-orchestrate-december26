@@ -11,7 +11,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from llm import Message
+from llm import LLMClient, Message
 
 from .loop import AGENT_PROFILE, Tool, ToolRegistry, run_agent_loop
 
@@ -152,7 +152,7 @@ def plan_to_row(case_id: str, budget: float, plan: CampaignPlan) -> dict[str, st
             "rationale": plan.rationale.replace("\r", " ").strip()}
 
 
-def plan_case(case_id: str, profile: str = AGENT_PROFILE, *, max_turns: int = 8) -> dict[str, str]:
+def plan_case(case_id: str, profile: "str | LLMClient" = AGENT_PROFILE, *, max_turns: int = 8) -> dict[str, str]:
     from tools.evidence import request_row
 
     req = request_row(case_id)

@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from agent import AGENT_PROFILE  # noqa: E402
 from agent.planner import OUTPUT_COLUMNS, plan_case  # noqa: E402
-from llm import LEDGER, load_pricing  # noqa: E402
+from llm import LEDGER, get_client, load_pricing  # noqa: E402
 from tools.evidence import all_case_ids, request_row  # noqa: E402
 from traces import Tracer  # noqa: E402
 
@@ -28,16 +28,18 @@ REPO = Path(__file__).resolve().parent.parent
 
 
 def run_cases(case_ids: list[str], profile: str, run_id: str, workers: int = 1,
-              trace_dir: Path | None = None) -> tuple[dict[str, dict[str, str]], dict[str, str]]:
-    """Plan each case under a tracer. Returns (rows by case_id, errors by case_id)."""
+              trace_dir: Path | None = None, no_fallback: bool = False) -> tuple[dict[str, dict[str, str]], dict[str, str]]:
+    """Plan each case under a tracer. Returns (rows by case_id, errors by case_id).
+    no_fallback=True pins the run to the profile's own model (used when comparing models)."""
     rows, errors = {}, {}
+    agent = get_client(profile, no_fallback=True) if no_fallback else profile
 
     def one(case_id: str):
         req = request_row(case_id)
         kw = {"base_dir": trace_dir} if trace_dir else {}
         with Tracer.for_case(run_id, case_id, {"profile": profile, "question": req["question"], "as_of": req["as_of"],
                                                 "budget_usd": req["budget_usd"]}, **kw):
-            return plan_case(case_id, profile)
+            return plan_case(case_id, agent)
 
     with ThreadPoolExecutor(max_workers=max(workers, 1)) as pool:
         futures = {pool.submit(one, c): c for c in case_ids}

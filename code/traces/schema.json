@@ -1,4 +1,133 @@
 {
+  "FallbackEvent": {
+    "additionalProperties": false,
+    "properties": {
+      "case_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Case Id"
+      },
+      "cooldown_remaining_s": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Cooldown Remaining S"
+      },
+      "error": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/TraceError"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "from_profile": {
+        "title": "From Profile",
+        "type": "string"
+      },
+      "kind": {
+        "const": "fallback",
+        "default": "fallback",
+        "title": "Kind",
+        "type": "string"
+      },
+      "parent_call_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Parent Call Id"
+      },
+      "run_id": {
+        "title": "Run Id",
+        "type": "string"
+      },
+      "schema_version": {
+        "default": "1.1",
+        "enum": [
+          "1.0",
+          "1.1"
+        ],
+        "title": "Schema Version",
+        "type": "string"
+      },
+      "seq": {
+        "title": "Seq",
+        "type": "integer"
+      },
+      "step": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Step"
+      },
+      "to_profile": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "To Profile"
+      },
+      "trigger": {
+        "enum": [
+          "rate_limit",
+          "transient",
+          "invalid_output",
+          "auth",
+          "context_length",
+          "bad_request",
+          "cooldown"
+        ],
+        "title": "Trigger",
+        "type": "string"
+      },
+      "ts": {
+        "title": "Ts",
+        "type": "string"
+      }
+    },
+    "required": [
+      "run_id",
+      "case_id",
+      "seq",
+      "ts",
+      "step",
+      "parent_call_id",
+      "from_profile",
+      "to_profile",
+      "trigger",
+      "error",
+      "cooldown_remaining_s"
+    ],
+    "title": "FallbackEvent",
+    "type": "object"
+  },
   "LLMCallEvent": {
     "additionalProperties": false,
     "properties": {
@@ -117,8 +246,11 @@
         "type": "string"
       },
       "schema_version": {
-        "const": "1.0",
-        "default": "1.0",
+        "default": "1.1",
+        "enum": [
+          "1.0",
+          "1.1"
+        ],
         "title": "Schema Version",
         "type": "string"
       },
@@ -215,6 +347,11 @@
         "title": "Errors",
         "type": "integer"
       },
+      "fallbacks": {
+        "default": 0,
+        "title": "Fallbacks",
+        "type": "integer"
+      },
       "final_parsed": {
         "default": null,
         "title": "Final Parsed"
@@ -256,8 +393,11 @@
         "type": "string"
       },
       "schema_version": {
-        "const": "1.0",
-        "default": "1.0",
+        "default": "1.1",
+        "enum": [
+          "1.0",
+          "1.1"
+        ],
         "title": "Schema Version",
         "type": "string"
       },
@@ -364,8 +504,11 @@
         "type": "string"
       },
       "schema_version": {
-        "const": "1.0",
-        "default": "1.0",
+        "default": "1.1",
+        "enum": [
+          "1.0",
+          "1.1"
+        ],
         "title": "Schema Version",
         "type": "string"
       },
@@ -491,8 +634,11 @@
         "type": "string"
       },
       "schema_version": {
-        "const": "1.0",
-        "default": "1.0",
+        "default": "1.1",
+        "enum": [
+          "1.0",
+          "1.1"
+        ],
         "title": "Schema Version",
         "type": "string"
       },
@@ -575,6 +721,7 @@
   "TraceEvent": {
     "discriminator": {
       "mapping": {
+        "fallback": "#/$defs/FallbackEvent",
         "llm_call": "#/$defs/LLMCallEvent",
         "run_end": "#/$defs/RunEndEvent",
         "run_start": "#/$defs/RunStartEvent",
@@ -591,6 +738,9 @@
       },
       {
         "$ref": "#/$defs/ToolCallEvent"
+      },
+      {
+        "$ref": "#/$defs/FallbackEvent"
       },
       {
         "$ref": "#/$defs/RunEndEvent"
