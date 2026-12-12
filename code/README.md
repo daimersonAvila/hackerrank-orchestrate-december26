@@ -25,6 +25,7 @@ usa el plan gratuito de Gemini).
 | Comparar modelos en una muestra de 12 casos con respuesta esperada | `python -m evals.compare --profiles agent_main,agent_alt --judge judge,judge_alt --sample 12` |
 | Corrida completa → `../output.csv` (pool de perfiles: suma las cuotas de cada modelo) | `python main.py --profile <ganador>,<otro>` |
 | Validar `output.csv` contra el contrato publicado | `python -m evals.validate_output` |
+| Generar `evaluation/evaluation.md` (un veredicto por caso) y `evaluation/usage_report.md` | `python -m evals.report_run` |
 | Empaquetar `code.zip` sin `.env` ni claves | `python scripts/package_code.py` |
 
 `main.py` guarda `output.csv` después de cada caso (Ctrl+C no pierde nada), primero repite sin cuota los casos

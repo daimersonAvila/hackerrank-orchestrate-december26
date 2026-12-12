@@ -116,3 +116,40 @@ def test_output_is_written_after_every_case(env):
     finally:
         main_mod.write_csv = real
     assert seen_sizes == list(range(1, len(CASES) + 1))
+
+
+
+def test_report_run_writes_one_verdict_per_case_and_usage(env):
+    from evals.report_run import main as report
+    from test_evals import _sloppy_plan
+
+    calls: list = []
+
+    def respond(messages, _tools, _opts):
+        case_id = messages[1].text.split("Plan request ")[1].split(" ")[0]
+        calls.append(case_id)
+        # one case gets a plan that breaks caps: the guard fixes it -> WARN
+        return MockClient.json(_sloppy_plan(case_id) if case_id == CASES[1] else plan_for(case_id))
+    mock("fast_a").respond_with(respond)
+    assert run(env, "--profile", "fast_a")[0] == 0
+
+    out = env / "output.csv"
+    rows = list(csv.DictReader(out.open(encoding="utf-8")))
+    with out.open("w", encoding="utf-8", newline="") as fh:   # drop one row -> FAIL
+        w = csv.DictWriter(fh, fieldnames=list(rows[0]), lineterminator="\n")
+        w.writeheader()
+        w.writerows([r for r in rows if r["case_id"] != CASES[2]])
+
+    dest = env / "evaluation"
+    rc = report(["--output", str(out), "--runs", str(env / "traces"), "--dest", str(dest),
+                 "--cases", ",".join(CASES)])
+    md = (dest / "evaluation.md").read_text(encoding="utf-8")
+    assert rc == 1                                                  # one FAIL
+    assert sum(md.count(f"## {c} — ") for c in CASES) == len(CASES)  # exactly one verdict per case
+    assert f"## {CASES[0]} — PASS" in md and f"## {CASES[1]} — WARN" in md and f"## {CASES[2]} — FAIL" in md
+    import re
+    assert "evidence retrieved by code" in md and "checks: budget ok" in md
+    assert re.search(rf"## {CASES[1]} — WARN\n.*\n(?:- .*\n)*- guard: (removed|trimmed|capped|merged)", md)
+    usage = (dest / "usage_report.md").read_text(encoding="utf-8")
+    assert "| mock | model-a |" in usage and "Average tokens per request" in usage
+    assert "Estimated cost per request" in usage
