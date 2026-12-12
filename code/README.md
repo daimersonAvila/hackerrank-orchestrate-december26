@@ -137,6 +137,23 @@ pricing:                          # USD por millón de tokens, para usage_report
 - `evals/rubrics.yaml` + `evals/judge.py`: rúbrica única (evidencia, razonamiento, decisión) para el LLM-juez.
 - `evals/compare.py`: misma muestra, mismas reglas y rúbrica para cada perfil; reporte en markdown y CSV.
 
+## Notas de seguridad
+
+- Las API keys se leen **solo** de variables de entorno (o de `code/.env`, excluido de git y de `code.zip`).
+  El código guarda únicamente el **nombre** de la variable (`api_key_env`, `DEFAULT_KEY_ENV`); si falta,
+  el cliente falla de inmediato con `AuthError`.
+- `scripts/package_code.py` aborta el empaquetado si encuentra un archivo de claves, un string con formato
+  de key (Anthropic, OpenAI, Google, Groq, GitHub, bloques de clave privada) o el valor de cualquier variable
+  `*_KEY`/`*_TOKEN` del entorno; `tests/test_package.py` lo verifica.
+- Falsos positivos conocidos de escáneres de secretos (CWE-798): reglas que marcan cualquier literal asignado a
+  un nombre con *key* o *token*. No son secretos:
+  - `llm/anthropic_client.py` `API_KEY_ENV = "ANTHROPIC_API_KEY"` y `tests/` `api_key_env="GROQ_API_KEY"`: nombres de
+    variables de entorno.
+  - `"max_tokens"`, `"max_completion_tokens"`: nombres de parámetros y motivos de parada (`stop_reason`) de las
+    APIs (`llm/anthropic_client.py`, `llm/openai_client.py`, `tests/test_llm.py`, `tests/test_llm_contract.py`).
+  - `tests/test_package.py`: datos de prueba del propio escáner; las keys falsas se construyen en tiempo de
+    ejecución para no dejar literales con formato de key.
+
 ## Reproducibilidad
 
 Las salidas de los modelos no son deterministas (la API actual de Anthropic no acepta `temperature`). El caché
