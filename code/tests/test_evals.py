@@ -59,8 +59,7 @@ def agent(kind):
         case_id = re.search(r"Plan request (case_\d+)", messages[1].text).group(1)
         if kind == "broken":
             raise RuntimeError("model returned nothing usable")
-        if messages[-1].role != "tool":
-            return MockClient.tool_call("get_case_evidence", {"case_id": case_id}, call_id=f"ev_{case_id}")
+        assert "<case_evidence" in messages[1].text and messages[-1].role == "user"  # preloaded as text
         return MockClient.json(_expected_plan(case_id) if kind == "good" else _sloppy_plan(case_id))
     return respond
 

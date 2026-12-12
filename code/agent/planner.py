@@ -14,7 +14,8 @@ from pydantic import BaseModel, Field
 
 from llm import LLMClient, Message, ToolCall
 
-from .loop import AGENT_PROFILE, Tool, ToolRegistry, run_agent_loop
+from .guard import enforce  # top-level on purpose: a missing file fails at startup, not once per case
+from .loop import AGENT_PROFILE, ToolRegistry, run_agent_loop
 
 GUARD_STEP = "enforce_constraints"  # trace name of the deterministic guard step
 OUTPUT_COLUMNS = ["case_id", "allocations_json", "unallocated_budget_usd", "decision_metrics_json",
@@ -99,9 +100,8 @@ SYSTEM = """You are a media-planning analyst at a marketing agency. For one clie
 in which scopes, and how to split the budget; you may also recommend a creative edit or an A/B test.
 
 Work only from tool results:
-- The case evidence (get_case_evidence) is already loaded in the conversation: request, brief, scopes, deliveries \
-and every report visible at the request's as_of cutoff (later records are withheld), plus allocation_constraints \
-computed in code.
+- The case evidence is in the user message inside <case_evidence>: request, brief, scopes, deliveries and every \
+report visible at the request's as_of cutoff (later records are withheld), plus allocation_constraints computed in code.
 - Call inspect_creative(ad_id, ...) only when a creative detail could change what you fund or test; cite the \
 timestamp, image detail or line of copy it returns.
 
@@ -124,13 +124,8 @@ Return the final plan in the required JSON schema."""
 
 def _tools() -> ToolRegistry:
     from tools import INSPECT_CREATIVE
-    from tools.evidence import CaseEvidenceArgs, get_case_evidence
 
-    return ToolRegistry([
-        Tool("get_case_evidence", "Request, brief, scopes, deliveries and all reports visible at the case's as_of "
-             "cutoff.", CaseEvidenceArgs, get_case_evidence),
-        INSPECT_CREATIVE,
-    ])
+    return ToolRegistry([INSPECT_CREATIVE])  # evidence is preloaded by code; the model only inspects creatives
 
 
 def _clean(obj: BaseModel) -> dict[str, Any]:
@@ -160,8 +155,6 @@ def plan_case(case_id: str, profile: "str | LLMClient" = AGENT_PROFILE, *, max_t
     import traces
     from tools.evidence import get_case_evidence, load_case_data, request_row
 
-    from .guard import enforce
-
     req = request_row(case_id)
     tracer = traces.current()
 
@@ -175,12 +168,13 @@ def plan_case(case_id: str, profile: "str | LLMClient" = AGENT_PROFILE, *, max_t
                          duration_ms=int((time.monotonic() - started) * 1000))
 
     # 2. The model plans (it may still inspect creatives).
+    # Evidence goes in the user turn as plain text: no synthetic tool call in the history, which providers
+    # that sign their own tool calls (reasoning signatures) would reject.
     result = run_agent_loop(profile, [
         Message.system(SYSTEM),
         Message.user(f"Plan request {case_id} (campaign {req['campaign_id']}, budget ${req['budget_usd']}, "
-                     f"as_of {req['as_of']}).\nQuestion: {req['question']}"),
-        Message.assistant("", [call]),
-        Message.tool_result(call.id, evidence),
+                     f"as_of {req['as_of']}).\nQuestion: {req['question']}\n\n"
+                     f"<case_evidence source=\"get_case_evidence\">\n{evidence}\n</case_evidence>"),
     ], _tools(), CampaignPlan, max_turns=max_turns, max_result_chars=60_000)
     if result.parsed is None:
         raise RuntimeError(f"{case_id}: no structured plan returned")

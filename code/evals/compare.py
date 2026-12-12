@@ -131,7 +131,8 @@ def run_profile(prof: str, cases: list[str], judges: list[str], stamp: str, *, u
         res.cases.append(cr)
         raw = "raw-ok" if cr.raw_ok else f"guard:{len(cr.guard_adjustments or [])}"
         print(f"  {c}: {'OK ' if det.decision_ok else 'ERR'} {raw:8} agreement={_r(det.alloc_agreement)} "
-              f"judge={cr.judge and cr.judge['verdict']} {('; '.join(det.issues or cr.guard_adjustments or []))[:110]}")
+              f"judge={cr.judge and cr.judge['verdict']} "
+              f"{(det.error or '; '.join(det.issues or cr.guard_adjustments or []))[:160]}")
     return res
 
 

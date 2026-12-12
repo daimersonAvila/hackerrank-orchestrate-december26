@@ -105,3 +105,9 @@ def test_real_code_folder_has_no_secrets(capsys):
     with tempfile.TemporaryDirectory() as tmp:
         rc = package(out_zip=Path(tmp) / "code.zip", stage_dir=Path(tmp) / "stage", dry_run=True)
     assert rc == 0, capsys.readouterr().out
+
+
+def test_manifest_matches_the_code_tree():
+    """MANIFEST.sha256 must describe this tree (regenerate with: python scripts/check_install.py --write)."""
+    from check_install import main as check
+    assert check([]) == 0
