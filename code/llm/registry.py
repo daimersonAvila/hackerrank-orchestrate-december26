@@ -151,7 +151,7 @@ def get_client(profile_name: str, **overrides: Any) -> LLMClient:
     if not overrides and profile_name in _clients:
         return _clients[profile_name]
     cfg = get_config()
-    client = _build(profile(profile_name), cfg.defaults, overrides)
+    client = _build(profile(profile_name), cfg.defaults, {**overrides, "_profile_name": profile_name})
     if not overrides:
         with _lock:
             client = _clients.setdefault(profile_name, client)
@@ -185,8 +185,10 @@ def _build(p: Profile, d: Defaults, overrides: dict[str, Any]) -> LLMClient:
         kw["base_url"] = p.base_url
     use_cache = p.cache if p.cache is not None else d.cache
     use_cache = overrides.pop("cache_responses", use_cache)
+    profile_name = overrides.pop("_profile_name", None)
     kw.update(overrides)
     client = _construct(p.provider, p.model, kw)
+    client.profile = profile_name
     if use_cache:
         from .cache import CachedClient
 

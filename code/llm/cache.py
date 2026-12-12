@@ -15,7 +15,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from .base import LLMClient, LLMResponse, Message, ToolSpec
+from .base import LLMClient, LLMResponse, Message, ToolSpec, notify_observers
 
 _NON_SEMANTIC = {"timeout"}
 
@@ -25,6 +25,7 @@ class CachedClient(LLMClient):
         # Not calling super().__init__: retries/semaphore/ledger stay with the inner client.
         self.inner = inner
         self.provider, self.model = inner.provider, inner.model
+        self.profile = inner.profile
         self.default_opts, self.ledger = inner.default_opts, inner.ledger
         self.dir = Path(cache_dir)
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -43,6 +44,8 @@ class CachedClient(LLMClient):
             self.hits += 1
             if self.ledger:
                 self.ledger.record(self.provider, self.model, resp.usage, cached=True)
+            notify_observers(client=self, messages=messages, tools=tools or [], response_schema=response_schema,
+                             opts={**self.default_opts, **opts}, response=resp, error=None, latency_ms=0)
             return resp
         resp = self.inner.chat(messages, tools, response_schema, **opts)
         self.misses += 1

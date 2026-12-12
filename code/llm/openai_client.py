@@ -34,6 +34,9 @@ _TAG = "openai-chat"  # opaque replay tag for provider-specific fields
 _STD_CALL_KEYS = {"id", "type", "function", "index"}
 _STD_MSG_KEYS = {"role", "content", "tool_calls", "refusal", "annotations", "audio", "function_call", "reasoning"}
 _NOT_SCHEMA_ERRORS = ("thought_signature",)  # 400s that the compat fallback cannot fix
+_SCHEMA_ERROR_HINTS = ("schema", "unknown name", "invalid json payload", "response_format", "parameters",
+                       "properties", "function_declarations", "additionalproperties", "anyof", "$defs",
+                       "default", "title", "nullable", "type")
 
 
 class OpenAIClient(LLMClient):
@@ -82,7 +85,9 @@ class OpenAIClient(LLMClient):
 
             detail = error_detail(getattr(exc, "body", None))
             schema_features = "tools" in request or request.get("response_format", {}).get("type") == "json_schema"
-            fixable = not any(k in detail for k in _NOT_SCHEMA_ERRORS)
+            low = detail.lower()
+            fixable = not any(k in detail for k in _NOT_SCHEMA_ERRORS) and (
+                not detail or any(k in low for k in _SCHEMA_ERROR_HINTS))  # only errors about schemas
             if not (self.compat_fallback and not self._compat and getattr(exc, "status_code", None) == 400
                     and schema_features and fixable):
                 raise

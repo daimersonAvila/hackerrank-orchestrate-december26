@@ -8,6 +8,7 @@ Models come from the profiles, never from this file. Cost: a few hundred tokens 
 """
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -81,3 +82,34 @@ def test_live_image_input(profile_name):
     r = get_client(profile_name, cache_responses=False).chat(
         [Message.user("Describe this ad image in one sentence.", ImagePart.from_path(jpg))], response_schema=Seen)
     assert r.parsed and len(r.parsed.description) > 10
+
+
+def _keys(value, key=None):
+    """Recursive key structure (types ignored: a live model may legitimately return null/empty values)."""
+    if isinstance(value, dict) and key not in {"usage_by_profile", "metadata", "arguments", "parsed", "final_parsed"}:
+        return {k: _keys(v, k) for k, v in sorted(value.items())}
+    if isinstance(value, list):
+        return sorted({json.dumps(_keys(v), sort_keys=True) for v in value if isinstance(v, dict)})
+    return None
+
+
+@pytest.mark.parametrize("profile_name", _profiles())
+def test_live_trace_has_the_same_schema_as_mock(profile_name, tmp_path):
+    from llm.mock_client import MockClient
+    from traces import Tracer, read_events
+
+    def scenario(client, path):
+        reg = ToolRegistry()
+        reg.tool("get_budget", "Returns the remaining budget in USD for a marketing case id.", BudgetArgs)(
+            lambda case_id: {"case_id": case_id, "budget_usd": 187.5})
+        with Tracer(path, run_id="live", case_id="case_77"):
+            run_agent_loop(client, [Message.system("You must call get_budget before answering."),
+                                    Message.user("What is the remaining budget for case_77?")], reg, Answer, max_turns=4)
+        return read_events(path)  # every line validated against the schema
+
+    mock = MockClient([MockClient.tool_call("get_budget", {"case_id": "case_77"}),
+                       MockClient.json({"case_id": "case_77", "budget_usd": 187.5})])
+    ref = {e.kind: _keys(json.loads(e.model_dump_json())) for e in scenario(mock, tmp_path / "mock.jsonl")}
+    live = scenario(get_client(profile_name, cache_responses=False), tmp_path / "live.jsonl")
+    for e in live:
+        assert _keys(json.loads(e.model_dump_json())) == ref[e.kind], f"{profile_name}: {e.kind} keys differ from mock"

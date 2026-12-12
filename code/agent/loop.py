@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -16,6 +17,8 @@ from pydantic import BaseModel, ValidationError
 from llm import ImagePart, LLMClient, LLMResponse, Message, ToolCall, ToolSpec, Usage, get_client
 
 AGENT_PROFILE = "agent_main"  # model profile in config/models.yaml
+
+import traces  # noqa: E402  (after llm: traces depends on llm)
 
 
 class AgentLoopError(RuntimeError):
@@ -145,29 +148,37 @@ def run_agent_loop(client: LLMClient | str, messages: list[Message], tools: Tool
     trace: list[TraceStep] = []
     usage = Usage()
 
+    tracer = traces.current()  # active when the caller wraps the run in traces.Tracer(...)
     for turn in range(1, max_turns + 1):
         turn_opts = dict(opts)
         if turn == max_turns and specs:
             turn_opts["tool_choice"] = "none"
-        resp = client.chat(history, specs or None, response_schema, **turn_opts)
-        usage = usage + resp.usage
-        history.append(resp.as_message())
+        with tracer.step(turn) if tracer else nullcontext():
+            resp = client.chat(history, specs or None, response_schema, **turn_opts)
+            usage = usage + resp.usage
+            history.append(resp.as_message())
 
-        if not resp.tool_calls:
-            return AgentResult(final=resp, messages=history, trace=trace, usage=usage, turns=turn)
+            if not resp.tool_calls:
+                return AgentResult(final=resp, messages=history, trace=trace, usage=usage, turns=turn)
 
-        if turn == max_turns:
-            break
-        for call in resp.tool_calls:
-            start = time.monotonic()
-            content, images, error = tools.execute(call)
-            text = _render(content) if error is None else f"ERROR: {error}"
-            if len(text) > max_result_chars:
-                text = text[:max_result_chars] + f"\n…[truncated {len(text) - max_result_chars} chars]"
-            history.append(Message.tool_result(call.id, text, is_error=error is not None, images=images))
-            trace.append(TraceStep(turn=turn, tool=call.name, call_id=call.id, arguments=call.arguments,
-                                   ok=error is None, result_preview=text[:200], error=error,
-                                   duration_ms=int((time.monotonic() - start) * 1000)))
+            if turn == max_turns:
+                break
+            for call in resp.tool_calls:
+                start = time.monotonic()
+                with tracer.parent(call.id) if tracer else nullcontext():  # nested LLM calls point at this call
+                    content, images, error = tools.execute(call)
+                text = _render(content) if error is None else f"ERROR: {error}"
+                truncated = len(text) > max_result_chars
+                if truncated:
+                    text = text[:max_result_chars] + f"\n…[truncated {len(text) - max_result_chars} chars]"
+                history.append(Message.tool_result(call.id, text, is_error=error is not None, images=images))
+                duration = int((time.monotonic() - start) * 1000)
+                trace.append(TraceStep(turn=turn, tool=call.name, call_id=call.id, arguments=call.arguments,
+                                       ok=error is None, result_preview=text[:200], error=error, duration_ms=duration))
+                if tracer:
+                    tracer.tool_call(call_id=call.id, name=call.name, arguments=call.arguments, ok=error is None,
+                                     result=text, result_truncated=truncated,
+                                     images=[i.source_ref or "" for i in images], error=error, duration_ms=duration)
 
     result = AgentResult(final=None, messages=history, trace=trace, usage=usage, turns=max_turns)
     raise AgentLoopError(f"Model still requested tools after {max_turns} turns", result)

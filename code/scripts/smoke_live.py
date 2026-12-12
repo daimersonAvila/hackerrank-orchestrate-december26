@@ -26,6 +26,7 @@ from llm import LEDGER, Message, load_pricing, profile, registry  # noqa: E402
 from tools import inspect_creative  # noqa: E402
 from tools import registry as tool_registry  # noqa: E402
 from tools.inspect_creative import VISION_PROFILE  # noqa: E402
+from traces import DEFAULT_DIR, Tracer, load_run  # noqa: E402
 
 
 _KEY_ENV = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "openai-responses": "OPENAI_API_KEY"}
@@ -65,6 +66,8 @@ def main() -> int:
         return 2
 
     results, ok = {}, True
+    run_id = "smoke-" + time.strftime("%Y%m%d-%H%M%S")
+    trace_dir = Path(getattr(main, "trace_dir", DEFAULT_DIR))
 
     def check(label: str, cond: bool, detail: str = "") -> None:
         nonlocal ok
@@ -72,13 +75,16 @@ def main() -> int:
         print(f"  [{'OK' if cond else 'FAIL'}] {label} {detail}")
 
     t = time.monotonic()
-    r1 = inspect_creative("ad_28", question="What offer and call to action does the image show?")
+    with Tracer.for_case(run_id, "smoke_1_image", {"step": "inspect_creative image"}, trace_dir):
+        r1 = inspect_creative("ad_28", question="What offer and call to action does the image show?")
     results["1_image"] = r1.model_dump()
     print(f"\n1) image ad_28 ({time.monotonic() - t:.1f}s): {r1.answer}")
     check("image inspected", r1.inspected == ["image"] and bool(r1.observations))
 
     t = time.monotonic()
-    r2 = inspect_creative("ad_13", question="What is on screen at each frame? Is a phone visible?", timestamps_s=[3, 4])
+    with Tracer.for_case(run_id, "smoke_2_video", {"step": "inspect_creative video"}, trace_dir):
+        r2 = inspect_creative("ad_13", question="What is on screen at each frame? Is a phone visible?",
+                              timestamps_s=[3, 4])
     results["2_video"] = r2.model_dump()
     print(f"\n2) video ad_13 ({time.monotonic() - t:.1f}s): {r2.answer}")
     check("two frames inspected", r2.inspected == ["00:03.0", "00:04.0"])
@@ -86,16 +92,21 @@ def main() -> int:
           str([o.reference for o in r2.observations]))
 
     t = time.monotonic()
-    res = run_agent_loop(AGENT_PROFILE, [
-        Message.system("You review ad creatives. Use the inspect_creative tool before answering; cite the reference it returns."),
-        Message.user("In Starbucks video ad_13, around which second does the order-ahead phone shot appear? "
-                     "Inspect seconds 2 to 5.")], tool_registry(), OpeningAnswer, max_turns=5)
+    with Tracer.for_case(run_id, "smoke_3_agent", {"step": "agent loop"}, trace_dir):
+        res = run_agent_loop(AGENT_PROFILE, [
+            Message.system("You review ad creatives. Use the inspect_creative tool before answering; "
+                           "cite the reference it returns."),
+            Message.user("In Starbucks video ad_13, around which second does the order-ahead phone shot appear? "
+                         "Inspect seconds 2 to 5.")], tool_registry(), OpeningAnswer, max_turns=5)
     results["3_agent"] = {"answer": res.parsed.model_dump() if res.parsed else None,
                           "trace": [s.__dict__ for s in res.trace], "turns": res.turns}
     print(f"\n3) agent ({time.monotonic() - t:.1f}s, {res.turns} turns): {res.parsed}")
     check("agent called inspect_creative", "inspect_creative" in res.tools_used, str(res.tools_used))
     check("structured answer about ad_13", bool(res.parsed) and res.parsed.ad_id == "ad_13")
 
+    run = load_run(trace_dir / run_id)  # re-reads every line through the trace schema
+    check("traces valid", len(run) == 3 and all(ct.end and ct.end.status == "ok" for ct in run.values()),
+          f"{trace_dir / run_id}")
     out = Path(__file__).resolve().parents[1] / "smoke_live_output.json"
     out.write_text(json.dumps(results, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
     print(f"\n{LEDGER.to_markdown(n_requests=3, pricing=load_pricing())}\n\nwrote {out}")

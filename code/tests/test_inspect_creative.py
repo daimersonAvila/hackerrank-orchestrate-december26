@@ -153,8 +153,15 @@ def test_smoke_live_script_runs_end_to_end_with_mocks(monkeypatch, tmp_path, cap
     spec.loader.exec_module(mod)
     monkeypatch.setattr(mod, "__file__", str(tmp_path / "scripts" / "smoke_live.py"))
     monkeypatch.setattr("sys.argv", ["smoke_live.py"])
+    mod.main.trace_dir = tmp_path / "traces"
     (tmp_path / "scripts").mkdir()
     assert mod.main() == 0
     out = capsys.readouterr().out
-    assert out.count("[OK]") == 5 and "[FAIL]" not in out
+    assert out.count("[OK]") == 6 and "[FAIL]" not in out
     assert (tmp_path / "smoke_live_output.json").exists()
+    from traces import load_run
+    (run_dir,) = (tmp_path / "traces").iterdir()
+    run = load_run(run_dir)
+    agent = run["smoke_3_agent"]
+    assert agent.tools_used == ["inspect_creative"]
+    assert any(e.parent_call_id and e.profile == "vision" for e in agent.llm_calls)  # nested vision call traced

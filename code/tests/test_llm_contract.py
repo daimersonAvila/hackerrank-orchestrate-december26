@@ -109,8 +109,9 @@ class MockHarness(Harness):
     name = "mock"
 
     def make(self, script, **kw):
-        exc = {"rate_limit": RateLimitError("429", retry_after=0.01), "server": TransientError("500"),
-               "bad_request": BadRequestError("400"), "auth": AuthError("401"), "context": ContextLengthError("too long")}
+        exc = {"rate_limit": RateLimitError("429", retry_after=0.01, status=429),
+               "server": TransientError("500", status=500), "bad_request": BadRequestError("400", status=400),
+               "auth": AuthError("401", status=401), "context": ContextLengthError("too long", status=400)}
         steps = []
         for s in script:
             if isinstance(s, Fail):

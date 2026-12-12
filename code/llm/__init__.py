@@ -1,13 +1,13 @@
 """Provider-agnostic LLM layer: neutral types + one-turn chat() for Anthropic, OpenAI and a mock."""
 from .base import (LEDGER, AuthError, BadRequestError, ContextLengthError, ImagePart, LLMClient, LLMError,
                    LLMResponse, Message, RateLimitError, StructuredOutputError, TextPart, ToolCall, ToolSpec,
-                   TransientError, Usage, UsageLedger)
+                   TransientError, Usage, UsageLedger, observe)
 from .cache import CachedClient
 from .registry import client_from_spec, get_client, load_pricing, profile
 
 __all__ = [
     "LEDGER", "AuthError", "BadRequestError", "CachedClient", "ContextLengthError", "ImagePart", "LLMClient",
     "LLMError", "LLMResponse", "Message", "RateLimitError", "StructuredOutputError", "TextPart", "ToolCall",
-    "ToolSpec", "TransientError", "Usage", "UsageLedger", "client_from_spec", "get_client", "load_pricing",
+    "ToolSpec", "TransientError", "Usage", "UsageLedger", "client_from_spec", "observe", "get_client", "load_pricing",
     "profile",
 ]

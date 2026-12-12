@@ -16,6 +16,8 @@ import threading
 import time
 from abc import ABC, abstractmethod
 from collections import defaultdict
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Callable, Literal, Union
 
@@ -357,6 +359,34 @@ def estimate_cost(u: Usage, price: dict[str, float] | None) -> float | None:
 LEDGER = UsageLedger()  # process-wide default
 
 # --------------------------------------------------------------------------- #
+# Observers (tracing hook)
+# --------------------------------------------------------------------------- #
+
+_OBSERVERS: ContextVar[tuple[Any, ...]] = ContextVar("llm_observers", default=())
+
+
+@contextmanager
+def observe(observer: Any):
+    """Within this context (thread/task-local), every LLMClient.chat() call is reported to
+    observer.on_llm_call(client=, messages=, tools=, response_schema=, opts=, response=,
+    error=, latency_ms=). Used by traces/; the llm layer does not depend on it."""
+    token = _OBSERVERS.set((*_OBSERVERS.get(), observer))
+    try:
+        yield observer
+    finally:
+        _OBSERVERS.reset(token)
+
+
+def notify_observers(**event: Any) -> None:
+    for obs in _OBSERVERS.get():
+        try:
+            obs.on_llm_call(**event)
+        except Exception as e:  # noqa: BLE001 - tracing must never break a run
+            import warnings
+
+            warnings.warn(f"LLM observer {type(obs).__name__} failed: {e!r}", stacklevel=2)
+
+# --------------------------------------------------------------------------- #
 # Client contract
 # --------------------------------------------------------------------------- #
 
@@ -378,6 +408,7 @@ class LLMClient(ABC):
                  ledger: UsageLedger | None = LEDGER, sleep: Callable[[float], None] = time.sleep,
                  **default_opts: Any) -> None:
         self.model = model
+        self.profile: str | None = None  # set by the registry when built from a named profile
         self.max_retries = max_retries
         self.ledger = ledger
         self.default_opts = {**DEFAULT_OPTS, **default_opts}
@@ -391,6 +422,21 @@ class LLMClient(ABC):
         validate_messages(messages)
         opts = {**self.default_opts, **opts}
         tools = tools or []
+        start = time.monotonic()
+        resp, error = None, None
+        try:
+            resp = self._chat_with_repair(messages, tools, response_schema, opts)
+            return resp
+        except Exception as e:
+            error = e
+            raise
+        finally:
+            if _OBSERVERS.get():
+                notify_observers(client=self, messages=messages, tools=tools, response_schema=response_schema,
+                                 opts=opts, response=resp if error is None else getattr(error, "response", None),
+                                 error=error, latency_ms=int((time.monotonic() - start) * 1000))
+
+    def _chat_with_repair(self, messages, tools, response_schema, opts) -> LLMResponse:
         resp = self._call(messages, tools, response_schema, opts)
         if response_schema is None or resp.tool_calls:
             return resp
