@@ -23,7 +23,7 @@ usa el plan gratuito de Gemini).
 |---|---|
 | Prueba en vivo de 3 requests reales | `python scripts/smoke_live.py --fresh` |
 | Comparar modelos en una muestra de 12 casos con respuesta esperada | `python -m evals.compare --profiles agent_main,agent_alt --judge judge,judge_alt --sample 12` |
-| Corrida completa con el perfil ganador → `../output.csv` | `python main.py --profile <ganador>` |
+| Corrida completa con el perfil ganador → `../output.csv` | ` python main.py --profile agent_alt --workers 2 ` |
 | Validar `output.csv` contra el contrato publicado | `python -m evals.validate_output` |
 | Empaquetar `code.zip` sin `.env` ni claves | `python scripts/package_code.py` |
 
