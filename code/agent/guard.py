@@ -5,8 +5,13 @@ The model chooses what to fund; code enforces the hard constraints it cannot be 
   2. only pairs whose settled secondary metric meets the limit (no settled data -> not funded);
   3. each pair within its ad limit, each scope within its cap, the total within the budget
      (money removed stays unallocated: unsupported spending is never moved elsewhere);
-  4. evidence citations limited to ids that exist and were visible at as_of.
-Every change is returned as a human-readable adjustment and written to the trace.
+  4. evidence citations limited to ids that exist and were visible at as_of;
+  5. output contract (dataset/output_json.md): pending values are null, a confirmed metric has a
+     value (otherwise it is "unavailable"), proposed tests have comparison_id null and a decision_rule,
+     analyzed comparisons carry a recorded comparison_id (inferred from their arms when unambiguous)
+     and a finding; comparisons that cannot be made valid are dropped.
+Every change is returned as a human-readable adjustment and written to the trace. Allocation changes
+start with removed/merged/capped/trimmed; citation and contract fixes start with dropped/normalized.
 """
 from __future__ import annotations
 
@@ -88,4 +93,53 @@ def enforce(case_id: str, plan: "CampaignPlan", data: CaseData | None = None) ->
     if bad:
         plan.evidence_refs = [e for e in plan.evidence_refs if e.source_id in known]
         notes.append(f"dropped {len(bad)} citation(s) to unknown or post-cutoff ids: {sorted(set(bad))[:8]}")
+
+    notes += _normalize_contract(plan, d)
     return plan, notes
+
+
+def _normalize_contract(plan: "CampaignPlan", d: CaseData) -> list[str]:
+    notes: list[str] = []
+    for i, m in enumerate(plan.decision_metrics):
+        for part_name in ("primary", "secondary"):
+            part = getattr(m, part_name)
+            if part.status == "pending" and part.value is not None:
+                notes.append(f"normalized decision_metrics[{i}].{part_name}: pending value {part.value:g} -> null")
+                part.value = None
+                if part_name == "secondary":
+                    part.meets_limit = None
+            elif part.status == "confirmed" and part.value is None:
+                notes.append(f"normalized decision_metrics[{i}].{part_name}: confirmed without a value -> unavailable")
+                part.status = "unavailable"
+                if part_name == "secondary":
+                    part.meets_limit = None
+
+    recorded = {t["comparison_id"] for t in d.ab_tests}
+    arm_to_comp = {t["arm_id"]: t["comparison_id"] for t in d.ab_tests}
+    kept = []
+    for i, c in enumerate(plan.comparisons):
+        if c.status == "proposed":
+            if c.comparison_id is not None:
+                notes.append(f"normalized comparisons[{i}]: proposed test comparison_id {c.comparison_id} -> null")
+                c.comparison_id = None
+            if not (c.decision_rule or "").strip():
+                notes.append(f"dropped comparisons[{i}]: proposed test without a decision_rule")
+                continue
+        else:
+            if c.comparison_id not in recorded:
+                from_arms = {arm_to_comp[a] for a in c.arms if a in arm_to_comp}
+                guess = from_arms if len(from_arms) == 1 else (recorded if len(recorded) == 1 else set())
+                if len(guess) == 1:
+                    new_id = next(iter(guess))
+                    notes.append(f"normalized comparisons[{i}]: analyzed comparison_id {c.comparison_id} -> {new_id}")
+                    c.comparison_id = new_id
+                else:
+                    notes.append(f"dropped comparisons[{i}]: analyzed comparison {c.comparison_id} matches no "
+                                 f"recorded test of this case")
+                    continue
+            if not (c.finding or "").strip():
+                notes.append(f"dropped comparisons[{i}]: analyzed comparison without a finding")
+                continue
+        kept.append(c)
+    plan.comparisons = kept
+    return notes

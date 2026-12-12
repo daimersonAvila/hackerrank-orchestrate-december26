@@ -67,9 +67,9 @@ class CaseResult:
 
     @property
     def raw_ok(self) -> bool:
-        """The model's own allocations already respected every hard limit (guard changed no money)."""
+        """The model's own allocations already respected every hard limit (guard moved or removed no money)."""
         return self.guard_adjustments is not None and not any(
-            not a.startswith("dropped") for a in self.guard_adjustments)
+            a.startswith(("removed", "merged", "capped", "trimmed")) for a in self.guard_adjustments)
 
 
 @dataclass

@@ -210,3 +210,35 @@ def test_planner_preloads_evidence_and_traces_the_guard(mocks):
     adjustments = json.loads(ct.tool_calls[1].result)["adjustments"]
     assert adjustments and "Code-enforced limits adjusted the plan" in row["rationale"]
     assert evaluate("case_02", row, trace=ct).decision_ok and evaluate("case_02", row, trace=ct).retrieval_ok
+
+
+def test_guard_normalizes_the_contract_errors_seen_in_the_live_run(tmp_path):
+    """The exact validator errors from the first real run are fixed by code, then the row validates."""
+    from agent.guard import enforce
+    from agent.planner import CampaignPlan, plan_to_row
+    from evals.validate_output import validate
+    from main import write_csv
+
+    p = CampaignPlan(**_expected_plan("case_01"))
+    m = p.decision_metrics[0]
+    m.secondary.status, m.secondary.value = "pending", 5.52                   # pending with a value
+    p.decision_metrics[1].primary.status, p.decision_metrics[1].primary.value = "confirmed", None
+    analyzed, proposed = p.comparisons[0], p.comparisons[1]
+    analyzed.comparison_id = None                                             # analyzed without its id (arms tell)
+    proposed.comparison_id = "ab-test_01"                                     # proposed with an id
+    extra = proposed.model_copy(deep=True)
+    extra.decision_rule = None                                                # proposed without a rule: dropped
+    p.comparisons.append(extra)
+
+    out, notes = enforce("case_01", p)
+    assert out.decision_metrics[0].secondary.value is None and out.decision_metrics[0].secondary.meets_limit is None
+    assert out.decision_metrics[1].primary.status == "unavailable"
+    assert out.comparisons[0].comparison_id == "ab-test_01" and out.comparisons[1].comparison_id is None
+    assert len(out.comparisons) == 2 and all(n.startswith(("normalized", "dropped")) for n in notes)
+
+    row = plan_to_row("case_01", 180.0, out)
+    write_csv(tmp_path / "o.csv", {"case_01": row}, ["case_01"])
+    req = tmp_path / "req.csv"
+    req.write_text("case_id,budget_usd\ncase_01,180\n", encoding="utf-8")
+    rep = validate(tmp_path / "o.csv", req)
+    assert rep.ok, rep.errors
