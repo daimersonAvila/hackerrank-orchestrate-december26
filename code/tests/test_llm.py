@@ -481,3 +481,62 @@ def test_compat_tool_schema_mode_from_config():
     c = chat_client([(200, chat_body("ok"))], seen, tool_schema_mode="compat")
     c.chat([Message.user("x")], tools=[FRAME_TOOL])
     assert "default" not in json.dumps(seen[0]["tools"]) and "anyOf" not in json.dumps(seen[0]["tools"])
+
+
+# ----------------------------------------------------------------------------- Gemini thought signatures (provider extras on tool calls)
+def chat_tool_body(calls, extra_msg=None):
+    msg = {"role": "assistant", "content": None, "refusal": None, "tool_calls": calls, **(extra_msg or {})}
+    return {"id": "c", "object": "chat.completion", "created": 0, "model": "gemini-x",
+            "choices": [{"index": 0, "finish_reason": "tool_calls", "logprobs": None, "message": msg}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}}
+
+
+SIGNED = [{"id": "t1", "type": "function", "function": {"name": "query_deliveries", "arguments": '{"case_id": "c"}'},
+           "extra_content": {"google": {"thought_signature": "SIG_A=="}}},
+          {"id": "t2", "type": "function", "function": {"name": "query_deliveries", "arguments": '{"case_id": "d"}'}}]
+
+
+def test_thought_signature_round_trips_through_the_agent_loop():
+    from agent import ToolRegistry, run_agent_loop
+
+    class A(BaseModel):
+        case_id: str
+
+    reg = ToolRegistry()
+    reg.tool("query_deliveries", "d", A)(lambda case_id: {"ok": case_id})
+    seen: list[dict] = []
+    c = chat_client([(200, chat_tool_body(SIGNED)), (200, chat_body("done"))], seen)
+    run_agent_loop(c, [Message.user("x")], reg)
+    replayed = seen[1]["messages"][1]["tool_calls"]
+    assert replayed[0]["extra_content"] == {"google": {"thought_signature": "SIG_A=="}}   # echoed verbatim
+    assert "extra_content" not in replayed[1]                                            # parallel call: untouched
+
+
+def test_signature_survives_the_response_cache(tmp_path):
+    seen: list[dict] = []
+    c = CachedClient(chat_client([(200, chat_tool_body(SIGNED[:1]))], seen), tmp_path)
+    c.chat([Message.user("x")], tools=[QUERY])
+    cached = c.chat([Message.user("x")], tools=[QUERY])
+    assert cached.cached and cached.as_message().opaque["tool_call_extra"]["t1"]["extra_content"]
+
+
+def test_signature_fallback_only_for_unsigned_history():
+    call = ToolCall(id="t9", name="query_deliveries", arguments={"case_id": "c"})
+    hist = [Message.user("x"), Message.assistant("", [call]), Message.tool_result("t9", "r")]
+    seen: list[dict] = []
+    chat_client([(200, chat_body("ok"))], seen, signature_fallback="skip_thought_signature_validator").chat(hist)
+    assert seen[0]["messages"][1]["tool_calls"][0]["extra_content"] == {
+        "google": {"thought_signature": "skip_thought_signature_validator"}}
+    seen2: list[dict] = []
+    chat_client([(200, chat_body("ok"))], seen2).chat(hist)                 # not configured: nothing added
+    assert "extra_content" not in seen2[0]["messages"][1]["tool_calls"][0]
+
+
+def test_missing_signature_error_does_not_trigger_compat_retry():
+    body = [{"error": {"code": 400, "status": "INVALID_ARGUMENT",
+                       "message": "Function call is missing a thought_signature in functionCall parts."}}]
+    seen: list[dict] = []
+    c = chat_client([(400, body), (200, chat_body("never"))], seen)
+    with pytest.raises(BadRequestError, match="thought_signature"):
+        c.chat([Message.user("x")], tools=[QUERY], response_schema=Plan)
+    assert len(seen) == 1

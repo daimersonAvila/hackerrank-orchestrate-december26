@@ -30,6 +30,10 @@ _HANDLED = {"max_tokens", "temperature", "tool_choice", "cache", "timeout", "ima
 StructuredMode = Literal["json_schema", "json_object", "prompt"]
 ToolSchemaMode = Literal["full", "compat"]
 _COMPAT_DROP = {"title", "default", "examples", "$schema"}
+_TAG = "openai-chat"  # opaque replay tag for provider-specific fields
+_STD_CALL_KEYS = {"id", "type", "function", "index"}
+_STD_MSG_KEYS = {"role", "content", "tool_calls", "refusal", "annotations", "audio", "function_call", "reasoning"}
+_NOT_SCHEMA_ERRORS = ("thought_signature",)  # 400s that the compat fallback cannot fix
 
 
 class OpenAIClient(LLMClient):
@@ -39,17 +43,23 @@ class OpenAIClient(LLMClient):
                  api_key_env: str = "OPENAI_API_KEY", system_role: Literal["system", "developer"] = "system",
                  max_tokens_param: Literal["max_completion_tokens", "max_tokens"] = "max_completion_tokens",
                  structured_mode: StructuredMode = "json_schema", tool_schema_mode: ToolSchemaMode = "full",
-                 compat_fallback: bool = True, sdk_client: Any = None, **kw: Any) -> None:
+                 compat_fallback: bool = True, signature_fallback: str | None = None,
+                 sdk_client: Any = None, **kw: Any) -> None:
         """base_url / api_key_env let the same adapter talk to any OpenAI-compatible server.
         Older or compatible servers often want max_tokens_param="max_tokens" and
         structured_mode="json_object" (or "prompt" when JSON mode is unsupported).
         tool_schema_mode="compat" strips JSON-Schema keywords some servers reject (title, default,
         nullable anyOf). With compat_fallback, a 400 on a request that used tools or a response
         schema is retried once in compat mode (schema in the prompt + compat tool schemas), and
-        the client stays in compat mode afterwards."""
+        the client stays in compat mode afterwards.
+        Provider-specific fields on tool calls (e.g. Gemini's extra_content.google.thought_signature)
+        are kept and sent back on the next turn. signature_fallback (for Gemini, the sentinel
+        "skip_thought_signature_validator" used by community proxies) is attached to replayed tool calls with no
+        signature at all, such as history produced by another client."""
         super().__init__(model, **kw)
         self.system_role, self.max_tokens_param, self.structured_mode = system_role, max_tokens_param, structured_mode
         self.tool_schema_mode, self.compat_fallback = tool_schema_mode, compat_fallback
+        self.signature_fallback = signature_fallback
         self._compat = False  # set after a successful fallback
         if sdk_client is None:
             import openai  # lazy: only required when this provider is used
@@ -68,13 +78,15 @@ class OpenAIClient(LLMClient):
         try:
             raw = self._sdk.chat.completions.create(**request, timeout=opts.get("timeout"))
         except Exception as exc:  # noqa: BLE001
-            schema_features = "tools" in request or request.get("response_format", {}).get("type") == "json_schema"
-            if not (self.compat_fallback and not self._compat and getattr(exc, "status_code", None) == 400
-                    and schema_features):
-                raise
             from .base import error_detail
 
-            warnings.warn(f"{self.model}: request rejected ({error_detail(getattr(exc, 'body', None)) or exc}); "
+            detail = error_detail(getattr(exc, "body", None))
+            schema_features = "tools" in request or request.get("response_format", {}).get("type") == "json_schema"
+            fixable = not any(k in detail for k in _NOT_SCHEMA_ERRORS)
+            if not (self.compat_fallback and not self._compat and getattr(exc, "status_code", None) == 400
+                    and schema_features and fixable):
+                raise
+            warnings.warn(f"{self.model}: request rejected ({detail or exc}); "
                           "retrying in compat mode (schema in prompt, simplified tool schemas)", stacklevel=2)
             self._compat = True
             request = self.to_request(messages, tools, response_schema, opts)
@@ -92,7 +104,7 @@ class OpenAIClient(LLMClient):
                     + json.dumps(response_schema.model_json_schema(), ensure_ascii=False))
             system = f"{system}\n\n{hint}" if system else hint
         chat: list[dict[str, Any]] = [{"role": self.system_role, "content": system}] if system else []
-        chat += _convert_messages(rest, opts.get("image_detail", "auto"))
+        chat += _convert_messages(rest, opts.get("image_detail", "auto"), self.signature_fallback)
 
         req: dict[str, Any] = {"model": self.model, "messages": chat, self.max_tokens_param: opts["max_tokens"]}
         if opts.get("temperature") is not None:
@@ -133,11 +145,17 @@ class OpenAIClient(LLMClient):
             text, stop = msg["refusal"], "other"
         u = data.get("usage") or {}
         cached = (u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
+        call_extra = {c.id: {k: v for k, v in raw_c.items() if k not in _STD_CALL_KEYS}
+                      for c, raw_c in zip(calls, msg.get("tool_calls") or [])}
+        call_extra = {k: v for k, v in call_extra.items() if v}
+        msg_extra = {k: v for k, v in msg.items() if k not in _STD_MSG_KEYS}
+        opaque = {"provider": _TAG, "tool_call_extra": call_extra, "message_extra": msg_extra} \
+            if (call_extra or msg_extra) else None
         return LLMResponse(
             text=text, tool_calls=calls, stop_reason=stop,
             usage=Usage(input_tokens=max((u.get("prompt_tokens") or 0) - cached, 0),
                         output_tokens=u.get("completion_tokens") or 0, cache_read_tokens=cached),
-            provider=self.provider, model=data.get("model", self.model), raw=raw)
+            provider=self.provider, model=data.get("model", self.model), opaque=opaque, raw=raw)
 
 
 # ---------------------------------------------------------------------- #
@@ -177,7 +195,8 @@ def _user_content(parts: list[TextPart | ImagePart], detail: str) -> str | list[
     return out
 
 
-def _convert_messages(messages: list[Message], detail: str) -> list[dict[str, Any]]:
+def _convert_messages(messages: list[Message], detail: str,
+                      signature_fallback: str | None = None) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     pending_images: list[tuple[str, ImagePart]] = []  # images from tool results, flushed after the tool block
 
@@ -198,11 +217,17 @@ def _convert_messages(messages: list[Message], detail: str) -> list[dict[str, An
             out.append({"role": "user", "content": _user_content(m.content, detail)})
         elif m.role == "assistant":
             entry: dict[str, Any] = {"role": "assistant", "content": m.text or None}
+            replay = m.opaque if (m.opaque and m.opaque.get("provider") == _TAG) else {}
+            entry.update(replay.get("message_extra") or {})
             if m.tool_calls:
-                entry["tool_calls"] = [{"id": c.id, "type": "function",
-                                        "function": {"name": c.name,
-                                                     "arguments": json.dumps(c.arguments, ensure_ascii=False)}}
-                                       for c in m.tool_calls]
+                extras = replay.get("tool_call_extra") or {}
+                calls = [{"id": c.id, "type": "function",
+                          "function": {"name": c.name, "arguments": json.dumps(c.arguments, ensure_ascii=False)},
+                          **extras.get(c.id, {})} for c in m.tool_calls]
+                if signature_fallback and not any("extra_content" in c for c in calls):
+                    for c in calls:  # history without signatures (other client, hand-built): use the sentinel
+                        c["extra_content"] = {"google": {"thought_signature": signature_fallback}}
+                entry["tool_calls"] = calls
             out.append(entry)
         elif m.role == "tool":
             text = m.text or "(empty)"

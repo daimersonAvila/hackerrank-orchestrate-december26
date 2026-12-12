@@ -25,7 +25,10 @@ profiles:
     max_tokens: 8192
     # compat tool schemas avoid keywords Gemini rejects; if tools + response schema still get a 400,
     # the client retries once with the schema in the prompt and stays in that mode (compat_fallback)
-    client: {max_tokens_param: max_tokens, tool_schema_mode: compat}
+    # Gemini 3 signs tool calls (thought_signature); the client replays the signature it received.
+    # The sentinel below only fills history that has no signature (e.g. built by another client).
+    client: {max_tokens_param: max_tokens, tool_schema_mode: compat,
+             signature_fallback: skip_thought_signature_validator}
 
   vision:
     description: inspect_creative on the Gemini free tier (accepts images).
