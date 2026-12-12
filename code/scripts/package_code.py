@@ -109,13 +109,13 @@ def scan_tree(root: Path, values: dict[str, str]) -> list[str]:
     for p in sorted(root.rglob("*")):
         if not p.is_file():
             continue
-        rel = p.relative_to(root)
+        rel = p.relative_to(root).as_posix()  # same labels on Windows and POSIX
         if forbidden_name(p.name):
             findings.append(f"{rel}: forbidden file name")
             continue
         if p.stat().st_size > 20_000_000:
             continue
-        findings += scan_text(str(rel), p.read_bytes().decode("utf-8", errors="ignore"), values)
+        findings += scan_text(rel, p.read_bytes().decode("utf-8", errors="ignore"), values)
     return findings
 
 

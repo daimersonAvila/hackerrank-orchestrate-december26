@@ -106,9 +106,16 @@ def test_live_trace_has_the_same_schema_as_mock(profile_name, tmp_path):
                                     Message.user("What is the remaining budget for case_77?")], reg, Answer, max_turns=4)
         return read_events(path)  # every line validated against the schema
 
+    def variant(e) -> tuple:
+        """Compare like with like: a tool-call turn with a tool-call turn, a final answer with a final answer."""
+        resp = getattr(e, "response", None)
+        return (e.kind, bool(resp and resp.tool_calls))
+
     mock = MockClient([MockClient.tool_call("get_budget", {"case_id": "case_77"}),
                        MockClient.json({"case_id": "case_77", "budget_usd": 187.5})])
-    ref = {e.kind: _keys(json.loads(e.model_dump_json())) for e in scenario(mock, tmp_path / "mock.jsonl")}
+    ref = {variant(e): _keys(json.loads(e.model_dump_json())) for e in scenario(mock, tmp_path / "mock.jsonl")}
     live = scenario(get_client(profile_name, cache_responses=False), tmp_path / "live.jsonl")
+    assert {variant(e) for e in live} >= {("llm_call", True), ("llm_call", False), ("tool_call", False)}
     for e in live:
-        assert _keys(json.loads(e.model_dump_json())) == ref[e.kind], f"{profile_name}: {e.kind} keys differ from mock"
+        assert _keys(json.loads(e.model_dump_json())) == ref[variant(e)], \
+            f"{profile_name}: {variant(e)} keys differ from mock"
