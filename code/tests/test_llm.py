@@ -227,7 +227,7 @@ def test_openai_quota_is_not_retried():
     c = openai_client([(429, body)], seen)
     with pytest.raises(Exception) as ei:
         c.chat([Message.user("x")])
-    assert type(ei.value).__name__ == "AuthError" and len(seen) == 1
+    assert type(ei.value).__name__ == "QuotaExhaustedError" and len(seen) == 1  # billing quota: not retried
 
 
 # ----------------------------------------------------------------------------- shared layer
@@ -540,3 +540,55 @@ def test_missing_signature_error_does_not_trigger_compat_retry():
     with pytest.raises(BadRequestError, match="thought_signature"):
         c.chat([Message.user("x")], tools=[QUERY], response_schema=Plan)
     assert len(seen) == 1
+
+
+# ----------------------------------------------------------------------------- Gemini free-tier 429s and the RPM limiter
+GEMINI_RPM_429 = [{"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "message": (
+    "You exceeded your current quota, please check your plan and billing details. "
+    "* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 15, "
+    "model: gemini-3.5-flash-lite, description: Generate content requests per minute limit exceeded on Free Tier. "
+    "Please retry in 58.157956651s."),
+    "details": [{"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "58s"}]}}]
+GEMINI_RPD_429 = [{"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "message": (
+    "You exceeded your current quota, please check your plan and billing details. "
+    "* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 500, "
+    "model: gemini-3.5-flash-lite, description: Generate content requests per day limit exceeded on Free Tier.")}}]
+
+
+def test_gemini_per_minute_429_waits_the_requested_delay_and_retries():
+    seen: list[dict] = []
+    c = chat_client([(429, GEMINI_RPM_429), (200, chat_body("ok"))], seen)
+    sleeps: list[float] = []
+    c._sleep = sleeps.append
+    r = c.chat([Message.user("x")])
+    assert r.text == "ok" and r.attempts == 2 and len(seen) == 2
+    assert 58 <= sleeps[0] <= 58.5          # RetryInfo retryDelay from the body (+ jitter), not a blind backoff
+
+
+def test_gemini_per_day_429_is_quota_exhausted_not_retried_but_falls_back():
+    from llm import QuotaExhaustedError
+    from llm.fallback import trigger_of
+    seen: list[dict] = []
+    c = chat_client([(429, GEMINI_RPD_429), (200, chat_body("never"))], seen)
+    with pytest.raises(QuotaExhaustedError) as ei:
+        c.chat([Message.user("x")])
+    assert len(seen) == 1 and not ei.value.retryable
+    assert trigger_of(ei.value) == "rate_limit"     # a fallback profile on another model takes over
+
+
+def test_rate_limiter_spaces_requests_and_is_shared_per_model():
+    from llm import RateLimiter
+    now = [0.0]
+    slept: list[float] = []
+
+    def sleep(d):
+        slept.append(d)
+        now[0] += d
+
+    lim = RateLimiter(rpm=2, clock=lambda: now[0], sleep=sleep)
+    assert lim.acquire() == 0 and lim.acquire() == 0
+    waited = lim.acquire()                         # third request in the same minute must wait
+    assert waited == pytest.approx(60.05) and slept == [pytest.approx(60.05)]
+    a = chat_client([], [], max_rpm=14)
+    b = chat_client([], [], max_rpm=14)
+    assert a.rate_limiter is b.rate_limiter is RateLimiter.shared("openai:local-model", 14)

@@ -1,0 +1,38 @@
+profile,case_id,failed,decision_ok,budget_ok,eligibility_ok,caps_ok,guardrail_ok,evidence_valid,evidence_coverage,alloc_agreement,judge_verdict,judge_evidence,judge_reasoning,judge_decision,tokens,cost_usd,latency_s,issues
+agent_main,case_02,False,False,True,True,False,False,1.0,0.15384615384615385,0.3538011695906432,fail,3,1,1,10665,0.0,0.015,scope_54: 131 > scope cap 77 | ad_01@scope_54: secondary 11.11% fails <= 8%
+agent_main,case_03,False,False,True,True,False,False,1.0,0.16,0.3027027027027027,fail,1,1,1,10739,0.0,0.01,scope_76: 185 > scope cap 73 | ad_08@scope_76: secondary 17.39% fails <= 6% | ad_09@scope_76: secondary 10.00% fails <= 6%
+agent_main,case_05,False,True,True,True,True,True,1.0,0.12,0.12362637362637363,fail,2,2,2,10364,0.0,0.012,
+agent_main,case_06,False,False,True,True,True,False,1.0,0.5238095238095238,0.0,partial,4,3,3,11301,0.0,0.01,ad_24@scope_02: secondary 20.00% fails <= 7%
+agent_main,case_08,False,True,True,True,True,True,0.0,0.0,0.6870229007633588,fail,1,1,1,932,0.0,0.002,no evidence cited | agent never retrieved this case's evidence
+agent_main,case_13,False,False,True,True,False,False,1.0,0.19047619047619047,0.5,fail,2,1,1,12690,0.0,0.011,scope_105: 200 > scope cap 69 | ad_57@scope_105: secondary 25.00% fails <= 15% | ad_54@scope_105: secondary 25.00% fails <= 15% | ad_55@scope_105: secondary 28.57% fails <= 15%
+agent_main,case_18,False,False,True,True,False,False,1.0,0.3333333333333333,0.135,fail,1,1,1,32009,0.0,0.038,scope_122: 129 > scope cap 68 | ad_80@scope_122: secondary 20.00% fails <= 18%
+agent_main,case_20,False,False,True,True,False,True,1.0,0.04,0.6884816753926701,fail,2,1,1,26877,0.0,0.025,scope_34: 108 > scope cap 94 | scope_09: 83 > scope cap 74
+agent_main,case_23,False,False,True,True,False,True,1.0,0.16,0.7518248175182481,fail,3,1,1,21232,0.0,0.015,scope_59: 137 > scope cap 77
+agent_main,case_27,False,False,False,True,False,False,1.0,0.3333333333333333,0.025380710659898442,fail,1,1,1,11133,0.0,0.009,budget: spent 214 + unallocated -17 vs 197 | scope_26: 146 > scope cap 84 | ad_126@scope_26: secondary 17.39% fails <= 7% | ad_125@scope_26: secondary 9.09% fails <= 7% | ad_124@scope_07: secondary 18.18% fails <= 7%
+agent_main,case_32,False,False,True,False,True,True,0.5,0.09090909090909091,0.0,fail,1,1,1,1547,0.0,0.002,scope_la: not an eligible scope of this case | ad_15: not a campaign ad of campaign_22 | unknown or post-cutoff ids cited: ['rep_01'] | agent never retrieved this case's evidence
+agent_main,case_35,False,True,True,True,True,True,1.0,0.8333333333333334,1.0,pass,5,5,5,5914,0.0,0.011,
+agent_alt,case_02,False,False,True,True,False,True,1.0,0.15384615384615385,0.9502923976608187,fail,4,4,2,80302,0.0,0.042,scope_54: 85.5 > scope cap 77 | scope_40: 85.5 > scope cap 77
+agent_alt,case_03,False,False,True,True,True,False,1.0,0.12,0.6054054054054054,fail,3,2,2,79282,0.0,0.042,ad_08@scope_76: secondary 17.39% fails <= 6%
+agent_alt,case_05,False,False,True,True,True,False,1.0,0.08,0.5934065934065934,fail,4,3,2,183316,0.0,3.515,ad_19@scope_88: secondary 20.00% fails <= 11%
+agent_alt,case_06,False,False,True,True,True,False,1.0,0.2857142857142857,0.5375,"AuthError: Error code: 429 - You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. 
+* Quota exceeded for metric: genera",,,,64148,0.0,15.472,ad_24@scope_02: secondary 20.00% fails <= 7%
+agent_alt,case_08,False,True,True,True,True,True,1.0,0.08333333333333333,0.66793893129771,partial,3,3,3,108461,0.0,16.996,
+agent_alt,case_13,False,False,True,True,True,False,1.0,0.047619047619047616,0.615,fail,4,3,2,67108,0.0,16.691,ad_57@scope_105: secondary 25.00% fails <= 15%
+agent_alt,case_18,True,False,False,False,False,False,,,,,,,,64697,0.0,13.451,"AuthError: Error code: 429 - You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. 
+* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 15, model: gemini-3.1-flash-lite, description: Generate content requests per minute limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.
+Please retry in 55.780395711s."
+agent_alt,case_20,True,False,False,False,False,False,,,,,,,,19623,0.0,4.494,"AuthError: Error code: 429 - You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. 
+* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 15, model: gemini-3.1-flash-lite, description: Generate content requests per minute limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.
+Please retry in 51.279940299s."
+agent_alt,case_23,True,False,False,False,False,False,,,,,,,,908,0.0,0.362,"AuthError: Error code: 429 - You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. 
+* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 15, model: gemini-3.1-flash-lite, description: Generate content requests per minute limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.
+Please retry in 50.90800889s."
+agent_alt,case_27,True,False,False,False,False,False,,,,,,,,0,0.0,0.179,"AuthError: Error code: 429 - You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. 
+* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 15, model: gemini-3.1-flash-lite, description: Generate content requests per minute limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.
+Please retry in 50.727119369s."
+agent_alt,case_32,True,False,False,False,False,False,,,,,,,,901,0.0,0.194,"AuthError: Error code: 429 - You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. 
+* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 15, model: gemini-3.1-flash-lite, description: Generate content requests per minute limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.
+Please retry in 50.530514567s."
+agent_alt,case_35,True,False,False,False,False,False,,,,,,,,15758,0.0,4.422,"AuthError: Error code: 429 - You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. 
+* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 15, model: gemini-3.1-flash-lite, description: Generate content requests per minute limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.
+Please retry in 46.104513382s."

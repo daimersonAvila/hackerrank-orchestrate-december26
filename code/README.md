@@ -104,6 +104,7 @@ profiles:
     temperature: null             # null = no se envía
     max_tokens: 8192
     max_retries: 5                # N reintentos antes del fallback
+    max_rpm: 14                   # tope de requests/minuto del lado del cliente (compartido por proveedor:modelo)
     fallback: {profiles: [agent_alt], triggers: [rate_limit, transient, invalid_output], cooldown_s: 300}
   local_agent:                    # cualquier servidor compatible con OpenAI
     provider: openai
@@ -120,6 +121,8 @@ pricing:                          # USD por millón de tokens, para usage_report
 - El juez siempre usa un modelo distinto del agente evaluado (`evals/judge.py` descarta perfiles con el mismo
   `proveedor:modelo` y desactiva su fallback); el reporte comparativo lo deja registrado.
 - Las keys nunca van en el YAML: cada perfil lee la variable de `api_key_env` (o la del proveedor por defecto).
+- Errores de cuota: un 429 por minuto se reintenta esperando el `retry in Ns` que indica el proveedor; una cuota
+  diaria o de facturación agotada (`QuotaExhaustedError`) no se reintenta y activa el fallback a otro modelo.
 
 ## Evaluación y trazas
 

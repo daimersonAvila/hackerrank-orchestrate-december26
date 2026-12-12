@@ -189,6 +189,12 @@ class RateLimitError(LLMError):
         self.retry_after = retry_after
 
 
+class QuotaExhaustedError(RateLimitError):
+    """Daily or billing quota used up: waiting seconds will not help, so it is not retried here,
+    but it counts as a rate limit for fallback policies (another model may still have quota)."""
+    retryable = False
+
+
 class TransientError(LLMError):  # 5xx, overloaded, timeouts, connection resets
     retryable = True
 
@@ -212,7 +218,10 @@ class StructuredOutputError(LLMError):
 
 
 _CONTEXT_HINTS = ("context_length", "context length", "prompt is too long", "too many tokens", "maximum context")
-_QUOTA_HINTS = ("insufficient_quota", "exceeded your current quota", "credit balance", "spend limit", "billing")
+# Quota that resets only after a day or a payment. Do NOT include generic words such as "quota" or
+# "billing": Gemini's per-minute 429 says "exceeded your current quota ... plan and billing details".
+_EXHAUSTED_HINTS = ("insufficient_quota", "credit balance", "spend limit", "per day", "perday", "requests_per_day",
+                    "daily limit", "daily quota", "billing_not_active", "budget exceeded")
 
 
 _PROVIDER_MODULES = {"anthropic", "openai", "httpx", "httpx2", "httpcore", "httpcore2"}
@@ -260,8 +269,8 @@ def classify_sdk_error(exc: Exception, provider: str) -> LLMError:
         return TransientError(msg, **kw)
     if status is None:
         return LLMError(msg, **kw)
-    if any(h in low for h in _QUOTA_HINTS):
-        return AuthError(msg, **kw)
+    if any(h in low for h in _EXHAUSTED_HINTS) and status in (400, 402, 403, 429):
+        return QuotaExhaustedError(msg, retry_after=None, **kw)
     if status == 429:
         return RateLimitError(msg, retry_after=_retry_after(exc), **kw)
     if status in (401, 403):
@@ -282,8 +291,12 @@ def _retry_after(exc: Exception) -> float | None:
         try:
             return float(val) / (1000 if key.endswith("-ms") else 1)
         except ValueError:
-            return None
-    return None
+            pass
+    # Gemini puts it in the body: RetryInfo "retryDelay": "58s" and/or "Please retry in 58.15s."
+    text = f"{json.dumps(getattr(exc, 'body', None), default=str)} {exc}"
+    m = re.search(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"', text) or \
+        re.search(r"retry in (\d+(?:\.\d+)?)\s*s", text, re.I)
+    return float(m.group(1)) if m else None
 
 
 # --------------------------------------------------------------------------- #
@@ -404,6 +417,42 @@ def notify_observers(**event: Any) -> None:
 # Client contract
 # --------------------------------------------------------------------------- #
 
+class RateLimiter:
+    """Spaces requests so at most `rpm` start per rolling minute. Shared by every client that
+    targets the same provider:model (free-tier quotas are per model, not per profile)."""
+
+    _shared: dict[str, "RateLimiter"] = {}
+    _shared_lock = threading.Lock()
+
+    def __init__(self, rpm: float, clock: Callable[[], float] = time.monotonic,
+                 sleep: Callable[[float], None] = time.sleep) -> None:
+        self.rpm, self._clock, self._sleep = rpm, clock, sleep
+        self._starts: list[float] = []
+        self._lock = threading.Lock()
+
+    @classmethod
+    def shared(cls, key: str, rpm: float) -> "RateLimiter":
+        with cls._shared_lock:
+            lim = cls._shared.get(key)
+            if lim is None or lim.rpm != rpm:
+                lim = cls._shared[key] = cls(rpm)
+            return lim
+
+    def acquire(self) -> float:
+        """Block until a request may start; returns seconds waited."""
+        waited = 0.0
+        while True:
+            with self._lock:
+                now = self._clock()
+                self._starts = [t for t in self._starts if now - t < 60.0]
+                if len(self._starts) < self.rpm:
+                    self._starts.append(now)
+                    return waited
+                delay = 60.0 - (now - self._starts[0]) + 0.05
+            self._sleep(delay)
+            waited += delay
+
+
 DEFAULT_OPTS: dict[str, Any] = {
     "max_tokens": 4096,
     # None = not sent. Current Anthropic models accept no sampling params and OpenAI reasoning
@@ -420,7 +469,7 @@ class LLMClient(ABC):
 
     def __init__(self, model: str, *, max_retries: int = 5, max_concurrency: int = 8,
                  ledger: UsageLedger | None = LEDGER, sleep: Callable[[float], None] = time.sleep,
-                 **default_opts: Any) -> None:
+                 max_rpm: float | None = None, **default_opts: Any) -> None:
         self.model = model
         self.profile: str | None = None  # set by the registry when built from a named profile
         self.max_retries = max_retries
@@ -428,6 +477,7 @@ class LLMClient(ABC):
         self.default_opts = {**DEFAULT_OPTS, **default_opts}
         self._sem = threading.BoundedSemaphore(max_concurrency)
         self._sleep = sleep
+        self.rate_limiter = RateLimiter.shared(f"{self.provider}:{model}", max_rpm) if max_rpm else None
 
     # ---- public API -------------------------------------------------------
     def chat(self, messages: list[Message], tools: list[ToolSpec] | None = None,
@@ -492,6 +542,8 @@ class LLMClient(ABC):
             attempt += 1
             start = time.monotonic()
             try:
+                if self.rate_limiter:
+                    self.rate_limiter.acquire()  # stay under the provider's requests-per-minute quota
                 with self._sem:
                     resp = self._chat(messages, tools, response_schema, opts)
             except Exception as exc:  # noqa: BLE001 - classified below
@@ -514,7 +566,7 @@ class LLMClient(ABC):
 
 def _backoff(attempt: int, retry_after: float | None) -> float:
     if retry_after is not None:
-        return min(retry_after, 60.0) + random.uniform(0, 0.5)
+        return min(retry_after, 90.0) + random.uniform(0, 0.5)
     return min(2 ** (attempt - 1), 30.0) * random.uniform(0.5, 1.0) + 0.25
 
 

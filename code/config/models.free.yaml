@@ -11,8 +11,9 @@
 # exact ID from AI Studio / the provider console if a call returns 404.
 
 defaults:
-  max_retries: 8          # free tiers answer 429 often; base client waits retry-after
+  max_retries: 8          # free tiers answer 429 often; the client waits the delay Gemini asks for
   max_concurrency: 1
+  max_rpm: 14             # free tier allows 15 requests/minute per model; shared by every profile on that model
   cache: true
   cache_dir: .llm_cache
 

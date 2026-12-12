@@ -59,6 +59,7 @@ class Profile(BaseModel):
     base_url: str | None = None  # OpenAI-compatible servers; OPENAI_BASE_URL also works
     max_retries: int | None = None
     max_concurrency: int | None = None
+    max_rpm: float | None = None  # client-side requests-per-minute cap, shared per provider:model
     cache: bool | None = None  # wrap in CachedClient (uses defaults.cache_dir)
     client: dict[str, Any] = Field(default_factory=dict)  # adapter constructor options
     options: dict[str, Any] = Field(default_factory=dict)  # default per-call options sent with chat()
@@ -71,6 +72,7 @@ class Defaults(BaseModel):
 
     max_retries: int = 5
     max_concurrency: int = 8
+    max_rpm: float | None = None
     cache: bool = False
     cache_dir: str = ".llm_cache"
 
@@ -231,6 +233,7 @@ def _build(p: Profile, d: Defaults, overrides: dict[str, Any]) -> LLMClient:
     kw: dict[str, Any] = {**p.client,
                           "max_retries": p.max_retries if p.max_retries is not None else d.max_retries,
                           "max_concurrency": p.max_concurrency if p.max_concurrency is not None else d.max_concurrency,
+                          "max_rpm": p.max_rpm if p.max_rpm is not None else d.max_rpm,
                           "max_tokens": p.max_tokens, "temperature": p.temperature, **p.options}
     if p.api_key_env:
         kw["api_key_env"] = p.api_key_env
