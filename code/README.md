@@ -23,15 +23,65 @@ usa el plan gratuito de Gemini).
 |---|---|
 | Prueba en vivo de 3 requests reales | `python scripts/smoke_live.py --fresh` |
 | Comparar modelos en una muestra de 12 casos con respuesta esperada | `python -m evals.compare --profiles agent_main,agent_alt --judge judge,judge_alt --sample 12` |
-| Corrida completa → `../output.csv` (pool de perfiles: suma las cuotas de cada modelo) | `python main.py --profile <ganador>,<otro>` |
+| Corrida completa → `../output.csv` (ver «Reproducir»; varios perfiles suman sus cuotas) | `python main.py --profile agent_alt` |
 | Validar `output.csv` contra el contrato publicado | `python -m evals.validate_output` |
 | Generar `evaluation/evaluation.md` (un veredicto por caso) y `evaluation/usage_report.md` | `python -m evals.report_run` |
 | Empaquetar `code.zip` sin `.env` ni claves | `python scripts/package_code.py` |
+| Dejar los 3 archivos de entrega en `../entrega/` (valida, reportes, zips, escaneo de secretos, orden) | `python scripts/prepare_submission.py` |
 
 `main.py` guarda `output.csv` después de cada caso (Ctrl+C no pierde nada), primero repite sin cuota los casos
 cuyas respuestas ya están en el caché, reparte el resto entre los perfiles indicados (cada modelo tiene su propia
 cuota por minuto y por día; `--workers` no la aumenta), sigue con los demás si uno agota su cuota diaria, guarda
 una traza por caso en `traces/runs/<run_id>/` y, en corridas completas, valida el archivo al terminar.
+
+## Reproducir `output.csv` (un comando)
+
+La corrida entregada usó el plan gratuito de Gemini (`config/models.free.yaml`) con el perfil ganador
+`agent_alt` (`gemini-3.1-flash-lite`; `inspect_creative` usa el perfil `vision`, `gemini-3.5-flash-lite`).
+Con `GEMINI_API_KEY` en `code/.env`, desde `code/` y con `dataset/` en la raíz del checkout:
+
+```bash
+LLM_CONFIG=config/models.free.yaml python main.py --profile agent_alt          # macOS / Linux
+```
+```powershell
+$env:LLM_CONFIG="config/models.free.yaml"; python main.py --profile agent_alt  # Windows PowerShell
+```
+
+Escribe `../output.csv` (500 filas) y lo valida al terminar. El plan gratuito permite unas 500 requests por
+día por modelo, así que una corrida desde cero puede necesitar dos días: si se agota la cuota, el mismo
+comando continúa donde quedó. Para terminar el mismo día se puede repartir entre dos modelos con
+`--profile agent_alt,agent_main` (el segundo tuvo peor calidad en la comparación).
+
+## Cómo se usaron los resultados de la comparación
+
+`python -m evals.compare --profiles agent_main,agent_alt --judge judge,judge_alt --sample 12` corre la misma
+muestra estratificada de 12 casos con plan esperado con cada perfil, los evalúa con las mismas reglas
+deterministas y la misma rúbrica, y usa como juez un modelo distinto del evaluado. Los reportes están en
+`evals/reports/`:
+
+- `compare-20261212-132549`: primera comparación. Ningún perfil pasó el umbral mínimo (≤ 20 % de fallos y
+  ≥ 80 % de cumplimiento de presupuesto, elegibilidad, topes y guardrail). Los errores eran de restricciones
+  duras (topes superados, pares sin dato secundario liquidado, aritmética del presupuesto), no de criterio.
+  Por eso esas reglas pasaron a código (`tools/evidence.py` calcula los límites por anuncio × scope y
+  `agent/guard.py` los hace cumplir y registra cada ajuste en la traza).
+- `compare-20261212-150720`: con esos cambios los dos perfiles pasan el umbral. **Ganador: `agent_alt`**
+  (calidad 0.781 frente a 0.695; el juez aprueba 12/12 frente a 6/12; el 83 % de sus planes cumplen los
+  límites antes de cualquier ajuste del guard, frente al 67 %). Es el perfil de la corrida completa.
+
+## Cómo revisa el evaluador las decisiones
+
+`python -m evals.report_run` toma la última traza exitosa de cada caso y escribe `evaluation/evaluation.md`,
+con un veredicto PASS/WARN/FAIL por caso. Cada veredicto incluye:
+
+- la evidencia que el código recuperó al corte `as_of`;
+- los creativos inspeccionados;
+- las llamadas al modelo;
+- los ajustes del guard;
+- las comprobaciones deterministas: presupuesto, elegibilidad, topes, guardrail secundario y citas visibles
+  al corte.
+
+En la corrida entregada hubo 473 PASS, 27 WARN y 0 FAIL. `evaluation/usage_report.md` resume las llamadas,
+los tokens y el costo: 0 USD, porque los dos modelos se usaron en el plan gratuito.
 
 ## Arquitectura agnóstica
 
@@ -158,4 +208,6 @@ pricing:                          # USD por millón de tokens, para usage_report
 
 Las salidas de los modelos no son deterministas (la API actual de Anthropic no acepta `temperature`). El caché
 en disco (`.llm_cache/`) hace que repetir una request idéntica devuelva la misma respuesta sin costo; borra la
-carpeta o usa `--fresh` en `smoke_live.py` para forzar llamadas nuevas.
+carpeta o usa `--fresh` en `smoke_live.py` para forzar llamadas nuevas. El caché no va en `code.zip`, así que
+repetir la corrida vuelve a llamar al modelo y algunas filas pueden diferir de las entregadas; las trazas en
+`traces/runs/` guardan las respuestas exactas que produjeron `output.csv`.
