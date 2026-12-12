@@ -16,7 +16,8 @@ from functools import lru_cache
 from typing import Any
 
 from tools.dataset import dataset_dir
-from tools.evidence import CaseData, load_case_data
+from tools.evidence import ad_limit_in_force, load_case_data, settled_secondary_rate
+from tools.evidence import meets as _meets
 
 EPS = 0.011
 REQUIRED_JSON = ["allocations_json", "decision_metrics_json", "creative_recommendations_json", "comparisons_json",
@@ -73,34 +74,6 @@ def _parse(row: dict[str, str], ev: CaseEval) -> dict[str, Any] | None:
     except Exception as e:  # noqa: BLE001
         ev.issues.append(f"unparseable output: {type(e).__name__}: {e}")
         return None
-
-
-def ad_limit_in_force(d: CaseData, scope_id: str, ad_id: str) -> float | None:
-    rows = [r for r in d.ad_limits if r["scope_id"] == scope_id and r["ad_id"] == ad_id
-            and r["effective_on"] <= d.as_of and r["max_spend_usd"] is not None]
-    if not rows:
-        return None
-    return max(rows, key=lambda r: (r["effective_on"], r["reported_on"]))["max_spend_usd"]
-
-
-def settled_secondary_rate(d: CaseData, scope_id: str, ad_id: str) -> float | None:
-    """Pooled settled rate (percent) for the request's secondary metric; latest report per delivery."""
-    metric = d.request["secondary_metric"]
-    dels = {x["delivery_id"] for x in d.deliveries if x["scope_id"] == scope_id and x["ad_id"] == ad_id}
-    latest: dict[str, dict] = {}
-    for r in d.secondary_reports:
-        if r["delivery_id"] in dels and r["metric"] == metric and r["numerator"] is not None and r["denominator"]:
-            if r["delivery_id"] not in latest or r["reported_on"] > latest[r["delivery_id"]]["reported_on"]:
-                latest[r["delivery_id"]] = r
-    if not latest:
-        return None
-    num = sum(r["numerator"] for r in latest.values())
-    den = sum(r["denominator"] for r in latest.values())
-    return 100.0 * num / den if den else None
-
-
-def _meets(rate: float, op: str, limit: float) -> bool:
-    return rate <= limit + 1e-9 if op == "<=" else rate >= limit - 1e-9
 
 
 def evaluate(case_id: str, row: dict[str, str] | None, *, error: str | None = None, trace=None,

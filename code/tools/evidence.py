@@ -135,6 +135,57 @@ def load_case_data(case_id: str) -> CaseData:
                                            "ab_tests": h4, "video_segments": h5})
 
 
+# ----------------------------------------------------------------------------- hard constraints (shared with the evaluator)
+def ad_limit_in_force(d: CaseData, scope_id: str, ad_id: str) -> float | None:
+    """Latest ad-specific spend limit effective at as_of (None: no ad limit)."""
+    rows = [r for r in d.ad_limits if r["scope_id"] == scope_id and r["ad_id"] == ad_id
+            and r["effective_on"] <= d.as_of and r["max_spend_usd"] is not None]
+    if not rows:
+        return None
+    return max(rows, key=lambda r: (r["effective_on"], r["reported_on"]))["max_spend_usd"]
+
+
+def settled_secondary_rate(d: CaseData, scope_id: str, ad_id: str) -> float | None:
+    """Pooled settled rate (percent) of the request's secondary metric; latest report per delivery."""
+    metric = d.request["secondary_metric"]
+    dels = {x["delivery_id"] for x in d.deliveries if x["scope_id"] == scope_id and x["ad_id"] == ad_id}
+    latest: dict[str, dict] = {}
+    for r in d.secondary_reports:
+        if r["delivery_id"] in dels and r["metric"] == metric and r["numerator"] is not None and r["denominator"]:
+            if r["delivery_id"] not in latest or r["reported_on"] > latest[r["delivery_id"]]["reported_on"]:
+                latest[r["delivery_id"]] = r
+    if not latest:
+        return None
+    num = sum(r["numerator"] for r in latest.values())
+    den = sum(r["denominator"] for r in latest.values())
+    return 100.0 * num / den if den else None
+
+
+def meets(rate: float, op: str, limit: float) -> bool:
+    return rate <= limit + 1e-9 if op == "<=" else rate >= limit - 1e-9
+
+
+def allocation_constraints(d: CaseData) -> list[dict[str, Any]]:
+    """Per campaign ad x eligible scope where the ad ran: the most that may be allocated and whether the
+    settled secondary metric allows funding it. Computed in code from the records."""
+    op, limit = d.request["secondary_operator"], float(d.request["secondary_limit_pct"])
+    scopes = {s["scope_id"]: s for s in d.scopes}
+    out = []
+    for scope_id, ad_id in sorted({(x["scope_id"], x["ad_id"]) for x in d.deliveries}):
+        s, ad = scopes.get(scope_id), d.ads.get(ad_id)
+        if not s or s["eligible"] != 1 or not ad or ad["ad_source"] != "campaign":
+            continue
+        caps = [c for c in (s["max_spend_usd"], ad_limit_in_force(d, scope_id, ad_id)) if c is not None]
+        rate = settled_secondary_rate(d, scope_id, ad_id)
+        out.append({"ad_id": ad_id, "scope_id": scope_id,
+                    "max_allocation_usd": min(caps) if caps else None,
+                    "scope_cap_usd": s["max_spend_usd"], "ad_limit_usd": ad_limit_in_force(d, scope_id, ad_id),
+                    "settled_secondary_pct": None if rate is None else round(rate, 2),
+                    "secondary_rule": f"{op} {limit:g}",
+                    "fundable": rate is not None and meets(rate, op, limit)})
+    return out
+
+
 # ----------------------------------------------------------------------------- the tool
 class CaseEvidenceArgs(BaseModel):
     case_id: str = Field(description="Request id, e.g. case_01")
@@ -153,7 +204,10 @@ def get_case_evidence(case_id: str) -> dict[str, Any]:
         "outcome_reports": d.outcome_reports, "secondary_reports": d.secondary_reports,
         "ad_limits": d.ad_limits, "ab_tests": d.ab_tests, "video_segments": d.video_segments,
         "withheld_after_cutoff": d.withheld_after_cutoff,
-        "notes": ["Only records reported on or before as_of are listed.",
+        "allocation_constraints": allocation_constraints(d),
+        "notes": ["allocation_constraints is computed in code: fund only pairs with fundable=true, never above "
+                  "max_allocation_usd, and keep each scope's total within scope_cap_usd. Anything else is removed "
+                  "from the plan.","Only records reported on or before as_of are listed.",
                   "A report with null count/numerator and a settles_on date is still pending.",
                   "Several reports for the same delivery and metric can exist; read measurement_definition "
                   "to pick the one that matches the success event."],

@@ -7,14 +7,16 @@ unallocated budget is computed deterministically from the model's allocations.
 from __future__ import annotations
 
 import json
+import time
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from llm import LLMClient, Message
+from llm import LLMClient, Message, ToolCall
 
 from .loop import AGENT_PROFILE, Tool, ToolRegistry, run_agent_loop
 
+GUARD_STEP = "enforce_constraints"  # trace name of the deterministic guard step
 OUTPUT_COLUMNS = ["case_id", "allocations_json", "unallocated_budget_usd", "decision_metrics_json",
                   "creative_recommendations_json", "comparisons_json", "evidence_refs_json", "rationale"]
 
@@ -97,15 +99,17 @@ SYSTEM = """You are a media-planning analyst at a marketing agency. For one clie
 in which scopes, and how to split the budget; you may also recommend a creative edit or an A/B test.
 
 Work only from tool results:
-- Call get_case_evidence(case_id) first. It returns the request, brief, scopes, deliveries and every report visible \
-at the request's as_of cutoff (later records are withheld).
+- The case evidence (get_case_evidence) is already loaded in the conversation: request, brief, scopes, deliveries \
+and every report visible at the request's as_of cutoff (later records are withheld), plus allocation_constraints \
+computed in code.
 - Call inspect_creative(ad_id, ...) only when a creative detail could change what you fund or test; cite the \
 timestamp, image detail or line of copy it returns.
 
 Rules:
 - Fund only eligible scopes of this case (eligible = 1) and campaign ads (ad_source = campaign) that ran there.
-- Never exceed a scope's max_spend_usd or an ad limit in force at as_of; the total must not exceed budget_usd. Leave \
-spending without supporting evidence unallocated.
+- Fund only pairs with fundable=true in allocation_constraints, never above max_allocation_usd, keep each scope's \
+total within scope_cap_usd and the total within budget_usd. Leave spending without supporting evidence unallocated. \
+Plans breaking these rules are corrected by code before they are written.
 - Optimise the request's objective (cost_per_outcome: lower is better; net_value: outcomes x value minus spend; \
 max_confirmed_outcomes: most outcomes) and only fund ad/scope pairs whose settled secondary metric meets \
 secondary_operator secondary_limit_pct. Count only outcomes matching success_event and the question's definition.
@@ -153,14 +157,42 @@ def plan_to_row(case_id: str, budget: float, plan: CampaignPlan) -> dict[str, st
 
 
 def plan_case(case_id: str, profile: "str | LLMClient" = AGENT_PROFILE, *, max_turns: int = 8) -> dict[str, str]:
-    from tools.evidence import request_row
+    import traces
+    from tools.evidence import get_case_evidence, load_case_data, request_row
+
+    from .guard import enforce
 
     req = request_row(case_id)
+    tracer = traces.current()
+
+    # 1. Evidence retrieval is done by code (never skipped, one model turn saved) and traced like a tool call.
+    call = ToolCall(id=f"evidence_{case_id}", name="get_case_evidence", arguments={"case_id": case_id})
+    started = time.monotonic()
+    evidence = json.dumps(get_case_evidence(case_id), ensure_ascii=False, default=str, separators=(",", ":"))
+    if tracer:
+        tracer.tool_call(call_id=call.id, name=call.name, arguments=call.arguments, ok=True, result=evidence,
+                         result_truncated=False, images=[], error=None,
+                         duration_ms=int((time.monotonic() - started) * 1000))
+
+    # 2. The model plans (it may still inspect creatives).
     result = run_agent_loop(profile, [
         Message.system(SYSTEM),
         Message.user(f"Plan request {case_id} (campaign {req['campaign_id']}, budget ${req['budget_usd']}, "
                      f"as_of {req['as_of']}).\nQuestion: {req['question']}"),
-    ], _tools(), CampaignPlan, max_turns=max_turns)
+        Message.assistant("", [call]),
+        Message.tool_result(call.id, evidence),
+    ], _tools(), CampaignPlan, max_turns=max_turns, max_result_chars=60_000)
     if result.parsed is None:
         raise RuntimeError(f"{case_id}: no structured plan returned")
-    return plan_to_row(case_id, float(req["budget_usd"]), result.parsed)
+
+    # 3. Code enforces the hard constraints; every change is traced and noted in the rationale.
+    started = time.monotonic()
+    plan, adjustments = enforce(case_id, result.parsed, load_case_data(case_id))
+    if adjustments:
+        plan.rationale = (plan.rationale.rstrip() + " Code-enforced limits adjusted the plan: "
+                          + "; ".join(adjustments[:4]) + ("; ..." if len(adjustments) > 4 else "") + ".")
+    if tracer:
+        tracer.tool_call(call_id=f"guard_{case_id}", name=GUARD_STEP, arguments={"case_id": case_id}, ok=True,
+                         result=json.dumps({"adjustments": adjustments}, ensure_ascii=False), result_truncated=False,
+                         images=[], error=None, duration_ms=int((time.monotonic() - started) * 1000))
+    return plan_to_row(case_id, float(req["budget_usd"]), plan)

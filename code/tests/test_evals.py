@@ -131,6 +131,10 @@ def test_compare_command_ranks_models_and_writes_reports(mocks):
     assert float(good["retrieval_ok_pct"]) == 100 and float(good["judge_pass_pct"]) == 100
     assert good["judge_profile"] == "judge" and good["judge_independent"] == "True"   # judge_same was skipped
     assert float(sloppy["evidence_valid"]) == 0 and float(sloppy["quality"]) < float(good["quality"])
+    # the guard fixes every final plan, raw compliance still tells the models apart
+    assert float(good["raw_ok_pct"]) == 100 and int(good["guard_adjustments"]) == 0
+    assert float(sloppy["decision_ok_pct"]) == 100 and float(sloppy["raw_ok_pct"]) < 50
+    assert int(sloppy["guard_adjustments"]) > 6
     assert float(broken["failed_pct"]) == 100 and broken["gate_passed"] == "False"
     assert float(good["cost_usd"]) > 0 and float(good["tokens_per_request"]) > 0 and float(good["latency_mean_s"]) >= 0
 
@@ -154,3 +158,56 @@ def test_no_independent_judge_is_recorded_not_silently_skipped(mocks):
     row = next(csv.DictReader((run_dir / "report.csv").open(encoding="utf-8")))
     assert row["judge_independent"] == "False" and row["judged"] == "0" and row["judge_score"] == ""
     assert "no judge profile with a different model" in (run_dir / "report.md").read_text(encoding="utf-8")
+
+
+# ----------------------------------------------------------------------------- guard + preloaded evidence
+def _plan(case_id, allocations, refs=("case_01",)):
+    from agent.planner import CampaignPlan
+    return CampaignPlan(allocations=allocations, decision_metrics=[], creative_recommendations=[], comparisons=[],
+                        evidence_refs=[{"source_id": r, "detail": "x"} for r in refs], rationale="r")
+
+
+def test_guard_never_changes_a_correct_plan():
+    from agent.guard import enforce
+    from agent.planner import CampaignPlan
+    for case_id in expected_outputs():
+        p = _expected_plan(case_id)
+        _, notes = enforce(case_id, CampaignPlan(**p))
+        assert notes == [], (case_id, notes)
+
+
+def test_guard_enforces_every_hard_limit_on_case_01():
+    from agent.guard import enforce
+    a = lambda ad, scope, usd: {"ad_variant_id": ad, "scope": {"scope_id": scope}, "allocation_usd": usd}  # noqa: E731
+    plan = _plan("case_01", [a("ad_12", "scope_110", 90),       # ad limit $55
+                              a("ad_13", "scope_110", 40),       # settled uninstalls 12% > 10%: not fundable
+                              a("ad_13", "scope_29", 70), a("ad_13", "scope_29", 60),  # duplicate; scope cap $110
+                              a("ad_99", "scope_29", 10),        # not a campaign ad that ran here
+                              a("ad_12", "scope_29", 5)],        # no settled secondary data at cutoff
+                 refs=("case_01", "outcome-report_02", "outcome-report_999999"))
+    out, notes = enforce("case_01", plan)
+    got = {(x.ad_variant_id, x.scope.scope_id): x.allocation_usd for x in out.allocations}
+    assert got == {("ad_12", "scope_110"): 55, ("ad_13", "scope_29"): 110}
+    assert sum(got.values()) <= 180 and [e.source_id for e in out.evidence_refs] == ["case_01", "outcome-report_02"]
+    text = " | ".join(notes)
+    for expected in ("ad limit", "fails <= 10%", "merged duplicate", "scope cap $110", "not a campaign ad",
+                     "no settled secondary data", "outcome-report_999999"):
+        assert expected in text, (expected, notes)
+    assert evaluate("case_01", __import__("agent.planner", fromlist=["plan_to_row"]).plan_to_row("case_01", 180, out)
+                    ).decision_ok
+
+
+def test_planner_preloads_evidence_and_traces_the_guard(mocks):
+    from agent.planner import GUARD_STEP, plan_case
+    from traces import Tracer, load_case
+    get_client("agent_sloppy")  # its responder answers at once: the evidence is already in the conversation
+    path = mocks / "t.jsonl"
+    with Tracer(path, run_id="r", case_id="case_02"):
+        row = plan_case("case_02", "agent_sloppy")
+    ct = load_case(path)
+    assert [t.name for t in ct.tool_calls] == ["get_case_evidence", GUARD_STEP]
+    assert ct.tool_calls[0].step is None and json.loads(ct.tool_calls[0].result)["request"]["case_id"] == "case_02"
+    assert len(ct.agent_calls()) == 1                                   # one model turn, not two
+    adjustments = json.loads(ct.tool_calls[1].result)["adjustments"]
+    assert adjustments and "Code-enforced limits adjusted the plan" in row["rationale"]
+    assert evaluate("case_02", row, trace=ct).decision_ok and evaluate("case_02", row, trace=ct).retrieval_ok
