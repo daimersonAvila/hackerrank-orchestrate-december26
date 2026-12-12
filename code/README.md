@@ -23,12 +23,14 @@ usa el plan gratuito de Gemini).
 |---|---|
 | Prueba en vivo de 3 requests reales | `python scripts/smoke_live.py --fresh` |
 | Comparar modelos en una muestra de 12 casos con respuesta esperada | `python -m evals.compare --profiles agent_main,agent_alt --judge judge,judge_alt --sample 12` |
-| Corrida completa con el perfil ganador → `../output.csv` | `python main.py --profile <ganador>` |
+| Corrida completa → `../output.csv` (pool de perfiles: suma las cuotas de cada modelo) | `python main.py --profile <ganador>,<otro>` |
 | Validar `output.csv` contra el contrato publicado | `python -m evals.validate_output` |
 | Empaquetar `code.zip` sin `.env` ni claves | `python scripts/package_code.py` |
 
-`main.py` reanuda una corrida interrumpida (reutiliza las filas ya escritas salvo `--fresh`), guarda una traza
-por caso en `traces/runs/<run_id>/` y, en corridas completas, valida el archivo al terminar.
+`main.py` guarda `output.csv` después de cada caso (Ctrl+C no pierde nada), primero repite sin cuota los casos
+cuyas respuestas ya están en el caché, reparte el resto entre los perfiles indicados (cada modelo tiene su propia
+cuota por minuto y por día; `--workers` no la aumenta), sigue con los demás si uno agota su cuota diaria, guarda
+una traza por caso en `traces/runs/<run_id>/` y, en corridas completas, valida el archivo al terminar.
 
 ## Arquitectura agnóstica
 

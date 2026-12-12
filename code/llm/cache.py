@@ -10,6 +10,8 @@ import hashlib
 import json
 import os
 import tempfile
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +20,22 @@ from pydantic import BaseModel
 from .base import LLMClient, LLMResponse, Message, ToolSpec, notify_observers
 
 _NON_SEMANTIC = {"timeout"}
+_CACHE_ONLY: ContextVar[bool] = ContextVar("llm_cache_only", default=False)
+
+
+class CacheMiss(LookupError):
+    """Raised inside cache_only() when a response is not cached (no API call is made)."""
+
+
+@contextmanager
+def cache_only():
+    """Serve only cached responses in this context; anything else raises CacheMiss. Used to replay
+    finished work instantly (no quota) before planning the remaining cases."""
+    token = _CACHE_ONLY.set(True)
+    try:
+        yield
+    finally:
+        _CACHE_ONLY.reset(token)
 
 
 class CachedClient(LLMClient):
@@ -47,6 +65,8 @@ class CachedClient(LLMClient):
             notify_observers(client=self, messages=messages, tools=tools or [], response_schema=response_schema,
                              opts={**self.default_opts, **opts}, response=resp, error=None, latency_ms=0)
             return resp
+        if _CACHE_ONLY.get():
+            raise CacheMiss(f"{self.provider}:{self.model} response not cached")
         resp = self.inner.chat(messages, tools, response_schema, **opts)
         self.misses += 1
         if self.enabled:
