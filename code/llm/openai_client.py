@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import warnings
 from typing import Any, Literal
 
 from pydantic import BaseModel
@@ -27,6 +28,8 @@ _STOP = {"stop": "end", "tool_calls": "tool_use", "function_call": "tool_use", "
 _HANDLED = {"max_tokens", "temperature", "tool_choice", "cache", "timeout", "image_detail", "strict",
             "structured_mode", "prompt_cache_key"}
 StructuredMode = Literal["json_schema", "json_object", "prompt"]
+ToolSchemaMode = Literal["full", "compat"]
+_COMPAT_DROP = {"title", "default", "examples", "$schema"}
 
 
 class OpenAIClient(LLMClient):
@@ -35,12 +38,19 @@ class OpenAIClient(LLMClient):
     def __init__(self, model: str, *, api_key: str | None = None, base_url: str | None = None,
                  api_key_env: str = "OPENAI_API_KEY", system_role: Literal["system", "developer"] = "system",
                  max_tokens_param: Literal["max_completion_tokens", "max_tokens"] = "max_completion_tokens",
-                 structured_mode: StructuredMode = "json_schema", sdk_client: Any = None, **kw: Any) -> None:
+                 structured_mode: StructuredMode = "json_schema", tool_schema_mode: ToolSchemaMode = "full",
+                 compat_fallback: bool = True, sdk_client: Any = None, **kw: Any) -> None:
         """base_url / api_key_env let the same adapter talk to any OpenAI-compatible server.
         Older or compatible servers often want max_tokens_param="max_tokens" and
-        structured_mode="json_object" (or "prompt" when JSON mode is unsupported)."""
+        structured_mode="json_object" (or "prompt" when JSON mode is unsupported).
+        tool_schema_mode="compat" strips JSON-Schema keywords some servers reject (title, default,
+        nullable anyOf). With compat_fallback, a 400 on a request that used tools or a response
+        schema is retried once in compat mode (schema in the prompt + compat tool schemas), and
+        the client stays in compat mode afterwards."""
         super().__init__(model, **kw)
         self.system_role, self.max_tokens_param, self.structured_mode = system_role, max_tokens_param, structured_mode
+        self.tool_schema_mode, self.compat_fallback = tool_schema_mode, compat_fallback
+        self._compat = False  # set after a successful fallback
         if sdk_client is None:
             import openai  # lazy: only required when this provider is used
 
@@ -55,12 +65,26 @@ class OpenAIClient(LLMClient):
     # ------------------------------------------------------------------ #
     def _chat(self, messages, tools, response_schema, opts) -> LLMResponse:
         request = self.to_request(messages, tools, response_schema, opts)
-        raw = self._sdk.chat.completions.create(**request, timeout=opts.get("timeout"))
+        try:
+            raw = self._sdk.chat.completions.create(**request, timeout=opts.get("timeout"))
+        except Exception as exc:  # noqa: BLE001
+            schema_features = "tools" in request or request.get("response_format", {}).get("type") == "json_schema"
+            if not (self.compat_fallback and not self._compat and getattr(exc, "status_code", None) == 400
+                    and schema_features):
+                raise
+            from .base import error_detail
+
+            warnings.warn(f"{self.model}: request rejected ({error_detail(getattr(exc, 'body', None)) or exc}); "
+                          "retrying in compat mode (schema in prompt, simplified tool schemas)", stacklevel=2)
+            self._compat = True
+            request = self.to_request(messages, tools, response_schema, opts)
+            raw = self._sdk.chat.completions.create(**request, timeout=opts.get("timeout"))
         return self.from_response(raw)
 
     def to_request(self, messages: list[Message], tools: list[ToolSpec],
                    response_schema: type[BaseModel] | None, opts: dict[str, Any]) -> dict[str, Any]:
-        mode: StructuredMode = opts.get("structured_mode", self.structured_mode)
+        mode: StructuredMode = "prompt" if self._compat else opts.get("structured_mode", self.structured_mode)
+        compat_tools = self._compat or self.tool_schema_mode == "compat"
         system, rest = system_text(messages)
         if response_schema is not None and mode != "json_schema":
             # no native schema enforcement: state the schema in the system prompt
@@ -74,8 +98,9 @@ class OpenAIClient(LLMClient):
         if opts.get("temperature") is not None:
             req["temperature"] = opts["temperature"]
         if tools:
-            req["tools"] = [{"type": "function", "function": {"name": t.name, "description": t.description,
-                                                              "parameters": t.parameters}} for t in tools]
+            req["tools"] = [{"type": "function", "function": {
+                "name": t.name, "description": t.description,
+                "parameters": compat_schema(t.parameters) if compat_tools else t.parameters}} for t in tools]
             choice = opts.get("tool_choice", "auto")
             req["tool_choice"] = ({"type": "function", "function": {"name": choice["name"]}}
                                   if isinstance(choice, dict) else choice)
@@ -116,6 +141,29 @@ class OpenAIClient(LLMClient):
 
 
 # ---------------------------------------------------------------------- #
+
+def compat_schema(node: Any) -> Any:
+    """JSON Schema subset accepted by stricter OpenAI-compatible servers: drops title/default/
+    examples and turns optional `anyOf: [X, null]` into X (the field stays optional because it
+    is not listed in `required`)."""
+    if isinstance(node, list):
+        return [compat_schema(v) for v in node]
+    if not isinstance(node, dict):
+        return node
+    any_of = node.get("anyOf")
+    if isinstance(any_of, list):
+        non_null = [b for b in any_of if not (isinstance(b, dict) and b.get("type") == "null")]
+        if len(non_null) == 1 and len(non_null) < len(any_of):
+            merged = {**{k: v for k, v in node.items() if k != "anyOf"}, **non_null[0]}
+            return compat_schema(merged)
+    out = {}
+    for k, v in node.items():
+        if k in ("properties", "$defs", "definitions") and isinstance(v, dict):
+            out[k] = {name: compat_schema(sub) for name, sub in v.items()}  # keys are field names: keep all
+        elif k not in _COMPAT_DROP:
+            out[k] = compat_schema(v)
+    return out
+
 
 def _user_content(parts: list[TextPart | ImagePart], detail: str) -> str | list[dict[str, Any]]:
     if all(isinstance(p, TextPart) for p in parts):

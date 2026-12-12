@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from llm import (CachedClient, ContextLengthError, ImagePart, Message, RateLimitError,  # noqa: E402
+from llm import (BadRequestError, CachedClient, ContextLengthError, ImagePart, Message, RateLimitError,  # noqa: E402
                  StructuredOutputError, ToolCall, ToolSpec, TransientError, Usage, UsageLedger, client_from_spec)
 from llm.anthropic_client import AnthropicClient  # noqa: E402
 from llm.base import classify_sdk_error, strict_json_schema  # noqa: E402
@@ -428,3 +428,56 @@ def test_chat_structured_fallbacks_for_compatible_servers(mode):
     sys_msg = seen[0]["messages"][0]["content"]
     assert sys_msg.startswith("Plan.") and '"unallocated_budget_usd"' in sys_msg
     assert seen[0].get("response_format") == ({"type": "json_object"} if mode == "json_object" else None)
+
+
+# ----------------------------------------------------------------------------- compatible servers: errors + compat fallback
+GEMINI_400 = [{"error": {"code": 400, "message": "Invalid JSON payload received. Unknown name \"default\"",
+                         "status": "INVALID_ARGUMENT"}}]
+
+
+class FrameArgs(BaseModel):
+    ad_id: str
+    title: str = "x"                       # a *property* named like a schema keyword
+    timestamps_s: list[float] | None = None
+
+
+FRAME_TOOL = ToolSpec.from_model("inspect", "look", FrameArgs)
+
+
+def test_list_shaped_error_body_is_surfaced():
+    seen: list[dict] = []
+    c = chat_client([(400, GEMINI_400)], seen, compat_fallback=False)
+    with pytest.raises(BadRequestError, match='Unknown name "default"'):
+        c.chat([Message.user("x")], tools=[FRAME_TOOL])
+
+
+def test_compat_fallback_retries_once_and_sticks():
+    seen: list[dict] = []
+    c = chat_client([(400, GEMINI_400), (200, chat_body(json.dumps(PLAN))), (200, chat_body(json.dumps(PLAN)))], seen)
+    with pytest.warns(UserWarning, match='Unknown name "default".*compat mode'):
+        r = c.chat([Message.system("Plan."), Message.user("go")], tools=[FRAME_TOOL], response_schema=Plan)
+    assert r.parsed == Plan.model_validate(PLAN) and len(seen) == 2
+    first, second = seen
+    assert first["response_format"]["type"] == "json_schema"
+    assert "response_format" not in second and '"unallocated_budget_usd"' in second["messages"][0]["content"]
+    params = second["tools"][0]["function"]["parameters"]
+    assert "title" in params["properties"] and "title" not in params        # property kept, keyword dropped
+    assert params["properties"]["timestamps_s"] == {"type": "array", "items": {"type": "number"}}
+    assert "default" not in json.dumps(params)
+    c.chat([Message.user("again")], tools=[FRAME_TOOL], response_schema=Plan)
+    assert len(seen) == 3 and "response_format" not in seen[2]          # stays in compat mode, no extra 400
+
+
+def test_no_fallback_for_plain_requests():
+    seen: list[dict] = []
+    c = chat_client([(400, GEMINI_400), (200, chat_body("never"))], seen)
+    with pytest.raises(BadRequestError):
+        c.chat([Message.user("x")])
+    assert len(seen) == 1
+
+
+def test_compat_tool_schema_mode_from_config():
+    seen: list[dict] = []
+    c = chat_client([(200, chat_body("ok"))], seen, tool_schema_mode="compat")
+    c.chat([Message.user("x")], tools=[FRAME_TOOL])
+    assert "default" not in json.dumps(seen[0]["tools"]) and "anyOf" not in json.dumps(seen[0]["tools"])

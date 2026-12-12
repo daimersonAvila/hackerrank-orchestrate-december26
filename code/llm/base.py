@@ -223,6 +223,23 @@ def is_provider_error(exc: Exception) -> bool:
     return any((getattr(c, "__module__", "") or "").partition(".")[0] in _PROVIDER_MODULES for c in type(exc).__mro__)
 
 
+def error_detail(body: Any, limit: int = 600) -> str:
+    """Human-readable message from an API error body: dict, list of dicts (Gemini) or text."""
+    if isinstance(body, list) and body:
+        body = body[0]
+    if isinstance(body, dict):
+        inner = body.get("error", body)
+        if isinstance(inner, dict):
+            text = inner.get("message") or json.dumps(inner, ensure_ascii=False)
+        else:
+            text = str(inner)
+    elif body is None:
+        return ""
+    else:
+        text = str(body)
+    return text[:limit]
+
+
 def classify_sdk_error(exc: Exception, provider: str) -> LLMError:
     """Map any SDK exception (anthropic/openai share the same httpx-based shape) to a neutral error."""
     if isinstance(exc, LLMError):
@@ -231,6 +248,9 @@ def classify_sdk_error(exc: Exception, provider: str) -> LLMError:
     status = getattr(exc, "status_code", None)
     msg = str(exc)
     body = getattr(exc, "body", None)
+    detail = error_detail(body)
+    if detail and detail not in msg:
+        msg = f"{msg} - {detail}"  # some compatible servers send bodies the SDK can't summarise
     err_type = body.get("type") if isinstance(body, dict) else None
     low = " ".join(str(x) for x in (msg, getattr(exc, "code", None), err_type) if x).lower()
     kw = dict(provider=provider, status=status, cause=exc)
