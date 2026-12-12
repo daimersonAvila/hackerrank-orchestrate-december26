@@ -87,6 +87,12 @@ def main() -> int:
     for c, e in sorted(errors.items()):
         print(f"  {c}: {e[:200]}")
     print(LEDGER.to_markdown(n_requests=max(len(todo), 1), pricing=load_pricing()))
+    if not args.cases and not args.limit:  # full run: check the file against the published contract
+        from evals.validate_output import main as validate_main
+
+        print("\nValidating against the output contract:")
+        if validate_main([str(args.out)]) != 0:
+            return 1
     return 0 if not errors else 1
 
 

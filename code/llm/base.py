@@ -215,7 +215,7 @@ _CONTEXT_HINTS = ("context_length", "context length", "prompt is too long", "too
 _QUOTA_HINTS = ("insufficient_quota", "exceeded your current quota", "credit balance", "spend limit", "billing")
 
 
-_PROVIDER_MODULES = {"anthropic", "openai", "httpx", "httpx2", "httpcore"}
+_PROVIDER_MODULES = {"anthropic", "openai", "httpx", "httpx2", "httpcore", "httpcore2"}
 
 
 def is_provider_error(exc: Exception) -> bool:

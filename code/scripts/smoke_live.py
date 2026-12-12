@@ -29,9 +29,6 @@ from tools.inspect_creative import VISION_PROFILE  # noqa: E402
 from traces import DEFAULT_DIR, Tracer, load_run  # noqa: E402
 
 
-_KEY_ENV = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "openai-responses": "OPENAI_API_KEY"}
-
-
 class OpeningAnswer(BaseModel):
     ad_id: str
     reference: str  # timestamp or image label the agent relied on
@@ -51,7 +48,7 @@ def main() -> int:
     missing = set()
     for name in (VISION_PROFILE, AGENT_PROFILE):
         p = profile(name)
-        key_env = p.api_key_env or _KEY_ENV.get(p.provider)
+        key_env = registry.key_env(p)
         ok_key = p.provider == "mock" or bool(key_env and os.environ.get(key_env))
         print(f"profile {name}: {p.provider} / {p.model}  key {key_env}: {'set' if ok_key else 'MISSING'}")
         if not ok_key:

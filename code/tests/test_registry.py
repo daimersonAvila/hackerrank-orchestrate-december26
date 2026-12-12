@@ -54,10 +54,9 @@ def test_shipped_configs_are_valid_and_have_required_profiles(path):
 def test_env_example_lists_every_key_the_config_needs(path):
     cfg = registry.load_config(path)
     example = (CODE / ".env.example").read_text()
-    default_env = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "openai-responses": "OPENAI_API_KEY"}
     for p in cfg.profiles.values():
         if p.provider != "mock":
-            assert (p.api_key_env or default_env[p.provider]) + "=" in example
+            assert registry.key_env(p) + "=" in example
     assert not re.search(r"(?m)^[A-Z_]*KEY=\S", example), ".env.example must not contain real values"
 
 

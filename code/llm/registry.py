@@ -27,6 +27,13 @@ DEFAULT_CONFIG = CODE_DIR / "config" / "models.yaml"
 DEFAULT_ENV_FILE = CODE_DIR / ".env"
 
 Provider = Literal["anthropic", "openai", "openai-responses", "mock"]
+# Environment variable holding each provider's key unless a profile sets api_key_env.
+DEFAULT_KEY_ENV: dict[str, str | None] = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY",
+                                          "openai-responses": "OPENAI_API_KEY", "mock": None}
+
+
+def key_env(p: "Profile") -> str | None:
+    return p.api_key_env or DEFAULT_KEY_ENV.get(p.provider)
 _NO_SAMPLING = {"anthropic"}  # current Anthropic API accepts no temperature
 
 

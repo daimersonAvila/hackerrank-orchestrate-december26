@@ -17,10 +17,9 @@ from pydantic import BaseModel
 
 from agent import ToolRegistry, run_agent_loop
 from llm import ImagePart, Message, UsageLedger, get_client
-from llm.registry import DEFAULT_ENV_FILE, load_config, load_env_file
+from llm.registry import DEFAULT_ENV_FILE, key_env, load_config, load_env_file
 
 pytestmark = pytest.mark.integration
-_KEY_ENV = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "openai-responses": "OPENAI_API_KEY"}
 
 
 def _profiles():
@@ -29,10 +28,10 @@ def _profiles():
     for name, p in load_config().profiles.items():
         if p.provider == "mock":
             continue
-        key_env = p.api_key_env or _KEY_ENV[p.provider]
-        missing = not os.environ.get(key_env)
+        env = key_env(p)
+        missing = not os.environ.get(env)
         params.append(pytest.param(name, id=f"{name}[{p.provider}]",
-                                   marks=pytest.mark.skipif(missing, reason=f"{key_env} not set")))
+                                   marks=pytest.mark.skipif(missing, reason=f"{env} not set")))
     return params
 
 

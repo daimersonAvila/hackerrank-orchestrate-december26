@@ -1,0 +1,138 @@
+# Are the Campaigns Working? — solución
+
+Agente que, para cada request de `dataset/marketing_requests.csv`, decide qué anuncios financiar, en qué
+scope y con cuánto presupuesto, y escribe una fila de `output.csv`. Incluye un evaluador determinista, un
+LLM-juez, un comparador de modelos y trazas JSONL de cada caso.
+
+## Puesta en marcha
+
+```bash
+cd code
+python -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+cp .env.example .env                               # pon aquí tus keys; .env nunca se sube ni se empaqueta
+python -m pytest                                   # ~200 tests offline (mock); los de red se saltan sin key
+```
+
+Elige el archivo de perfiles con `LLM_CONFIG` (por defecto `config/models.yaml`; `config/models.free.yaml`
+usa el plan gratuito de Gemini).
+
+## Comandos
+
+| Paso | Comando (desde `code/`) |
+|---|---|
+| Prueba en vivo de 3 requests reales | `python scripts/smoke_live.py --fresh` |
+| Comparar modelos en una muestra de 12 casos con respuesta esperada | `python -m evals.compare --profiles agent_main,agent_alt --judge judge,judge_alt --sample 12` |
+| Corrida completa con el perfil ganador → `../output.csv` | `python main.py --profile <ganador>` |
+| Validar `output.csv` contra el contrato publicado | `python -m evals.validate_output` |
+| Empaquetar `code.zip` sin `.env` ni claves | `python scripts/package_code.py` |
+
+`main.py` reanuda una corrida interrumpida (reutiliza las filas ya escritas salvo `--fresh`), guarda una traza
+por caso en `traces/runs/<run_id>/` y, en corridas completas, valida el archivo al terminar.
+
+## Arquitectura agnóstica
+
+Ningún archivo del agente, las herramientas o el evaluador conoce proveedores ni nombres de modelo: solo
+**nombres de perfil** (`agent_main`, `vision`, `judge`…). Un test (`tests/test_registry.py`) falla si aparece
+un nombre de modelo, de proveedor, una clase de adaptador o una variable de API key fuera de `llm/` y `config/`.
+
+### Capas
+
+```
+ main.py · evals/compare.py · evals/judge.py · scripts/        ← punto de entrada; solo nombres de perfil
+                     │
+ agent/  planner.py (plan_case → fila CSV)  loop.py (bucle de herramientas, un turno = un chat())
+                     │                                   │
+ tools/  evidence.py (corte por as_of)  inspect_creative.py (get_client("vision"))
+                     │
+ llm/    registry.py  get_client("perfil") ← config/models.yaml + variables de entorno
+           ├─ FallbackClient   perfil principal → secundarios tras N reintentos (fallback.py)
+           ├─ CachedClient     caché en disco, independiente del proveedor (cache.py)
+           └─ LLMClient (base.py): tipos neutrales, reintentos+backoff, salida estructurada, ledger, observadores
+                ├─ AnthropicClient        anthropic_client.py        (Messages API)
+                ├─ OpenAIClient           openai_client.py           (Chat Completions + servidores compatibles)
+                ├─ OpenAIResponsesClient  openai_responses_client.py (Responses API)
+                └─ MockClient             mock_client.py             (guion offline para tests)
+                     │
+                 SDK del proveedor  (solo se importa dentro de llm/)
+
+ traces/ observa cada chat() vía llm.observe() → JSONL con el mismo esquema para todos los proveedores
+```
+
+El contrato está en `llm/base.py`: `LLMClient.chat(messages, tools, response_schema=None, **opts) -> LLMResponse`
+con tipos neutrales (`Message`, `TextPart`, `ImagePart`, `ToolSpec`, `ToolCall`, `LLMResponse`, `Usage`) y
+errores neutrales (`RateLimitError`, `TransientError`, `ContextLengthError`, `BadRequestError`, `AuthError`,
+`StructuredOutputError`). `chat()` es de un solo turno; el bucle de herramientas vive en `agent/loop.py`.
+
+### Cómo añadir un proveedor nuevo
+
+1. **Adaptador** — crea `llm/<proveedor>_client.py` con una subclase de `LLMClient`:
+   - `provider = "<nombre>"` y un `__init__(model, *, api_key=None, api_key_env=..., base_url=None, sdk_client=None, **kw)`
+     que lea la key **solo** del entorno (lanza `AuthError` si falta), importe el SDK de forma perezosa, cree el
+     cliente con reintentos del SDK desactivados (los hace la base) y acepte `sdk_client` para tests.
+   - `_chat(messages, tools, response_schema, opts) -> LLMResponse` (único método abstracto). Por convención se
+     divide en `to_request(...)` (neutral → formato del proveedor: system prompt, herramientas, `tool_choice`,
+     imágenes, resultados de herramientas, salida estructurada, `max_tokens`) y `from_response(raw)` (formato del
+     proveedor → `LLMResponse`: texto, `ToolCall` con `arguments` como dict, `stop_reason` ∈
+     `end|tool_use|max_tokens|other`, `Usage` con tokens de entrada sin caché, salida, lectura y escritura de caché).
+   - Lanza los errores del SDK **sin envolverlos**: `classify_sdk_error` los traduce por código HTTP y mensaje.
+     Si el proveedor usa otro paquete HTTP, añádelo a `_PROVIDER_MODULES` en `base.py` para que se reintente.
+   - Si el proveedor exige reenviar datos propios en el turno siguiente (bloques de razonamiento, firmas),
+     guárdalos en `LLMResponse.opaque` con una etiqueta propia y reenvíalos en `to_request`.
+   - Opcional: `_repair_messages` si la reparación de salida inválida necesita otro formato.
+2. **Registro** — en `llm/registry.py`, añade el nombre a `Provider`, su variable de key a `DEFAULT_KEY_ENV` y un
+   caso en `_construct`. Añade la variable (sin valor) a `.env.example`.
+3. **Tests de contrato** — en `tests/test_llm_contract.py` crea un `Harness` con `sdk_client` (SDK real sobre
+   un transporte HTTP falso), `client_cls`, `encode_reply`, `encode_fail` y `decode` (petición → forma neutral), y
+   agrégalo a `HARNESSES`. Con eso el adaptador corre automáticamente:
+   - los ~21 casos de contrato (`test_llm_contract.py`): texto, uso de tokens, system prompt, tool calls y
+     `tool_choice`, ida y vuelta con el loop, llamadas paralelas, errores de herramienta, imágenes de usuario y
+     de herramienta, salida estructurada y su reparación, `max_tokens`, reintentos 429/5xx y errores no reintentables;
+   - la comparación de trazas (`test_traces.py`), que exige el **mismo esquema** que el mock;
+   - y, con su key en el entorno, `python -m pytest -m integration` contra la API real.
+4. Comprueba `python -m pytest` en verde (incluida la guardia anti-hardcoding).
+
+### Cómo cambiar de modelo
+
+Todo se hace en `config/models.yaml` (o en otro archivo seleccionado con `LLM_CONFIG`); el código no cambia:
+
+```yaml
+profiles:
+  agent_main:                     # el agente usa este nombre; aquí decides proveedor y modelo
+    provider: anthropic           # anthropic | openai | openai-responses | mock
+    model: <id del modelo>
+    temperature: null             # null = no se envía
+    max_tokens: 8192
+    max_retries: 5                # N reintentos antes del fallback
+    fallback: {profiles: [agent_alt], triggers: [rate_limit, transient, invalid_output], cooldown_s: 300}
+  local_agent:                    # cualquier servidor compatible con OpenAI
+    provider: openai
+    model: <id>
+    base_url: http://localhost:8000/v1
+    api_key_env: LOCAL_LLM_API_KEY
+    client: {max_tokens_param: max_tokens, structured_mode: json_object}
+pricing:                          # USD por millón de tokens, para usage_report.md y el comparador
+  "anthropic:<id del modelo>": {input: 0.0, output: 0.0}
+```
+
+- Para probar otro modelo sin tocar el agente: crea un perfil nuevo y pásalo con `--profile` a `main.py` o a
+  `evals.compare`.
+- El juez siempre usa un modelo distinto del agente evaluado (`evals/judge.py` descarta perfiles con el mismo
+  `proveedor:modelo` y desactiva su fallback); el reporte comparativo lo deja registrado.
+- Las keys nunca van en el YAML: cada perfil lee la variable de `api_key_env` (o la del proveedor por defecto).
+
+## Evaluación y trazas
+
+- `traces/`: un JSONL por caso (`run_start`, `llm_call`, `tool_call`, `fallback`, `run_end`), esquema versionado en
+  `traces/schema.json`; `traces.reader` es la única interfaz que usa el evaluador.
+- `evals/deterministic.py`: presupuesto, elegibilidad, topes (scope y límites por anuncio vigentes a `as_of`),
+  guardrail secundario con datos liquidados, evidencia citada válida al corte y acuerdo con el plan esperado.
+  Calibrado: los 37 planes de `sample_output.csv` pasan todas las reglas.
+- `evals/rubrics.yaml` + `evals/judge.py`: rúbrica única (evidencia, razonamiento, decisión) para el LLM-juez.
+- `evals/compare.py`: misma muestra, mismas reglas y rúbrica para cada perfil; reporte en markdown y CSV.
+
+## Reproducibilidad
+
+Las salidas de los modelos no son deterministas (la API actual de Anthropic no acepta `temperature`). El caché
+en disco (`.llm_cache/`) hace que repetir una request idéntica devuelva la misma respuesta sin costo; borra la
+carpeta o usa `--fresh` en `smoke_live.py` para forzar llamadas nuevas.
