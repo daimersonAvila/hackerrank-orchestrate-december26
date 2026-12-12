@@ -1,5 +1,6 @@
 pydantic>=2.6
+pyyaml>=6
 pillow>=10
-anthropic>=2.20   # tested with 2.20.0; only needed for anthropic:* models
-openai>=3.0       # tested with 3.68.0; only needed for openai:* models (Responses API)
+anthropic>=2.20   # tested with 2.20.0; only needed for anthropic profiles
+openai>=3.0       # tested with 3.68.0; only needed for openai / openai-responses profiles
 pytest>=8         # tests

@@ -1,10 +1,10 @@
-"""Optional live tests: the same tool round trip against every provider whose key is set.
+"""Optional live tests: one tool round trip + one image per profile in config/models.yaml.
 
-    ANTHROPIC_API_KEY=... OPENAI_API_KEY=... python -m pytest -m integration -v -s
+A profile runs only if its provider's API key is in the environment (or code/.env):
 
-Models: ANTHROPIC_TEST_MODEL (default claude-haiku-5-5), OPENAI_TEST_MODEL (required to run
-OpenAI cases; OPENAI_BASE_URL may point to any OpenAI-compatible server). A few hundred
-tokens per provider.
+    python -m pytest -m integration -v -s
+
+Models come from the profiles, never from this file. Cost: a few hundred tokens per profile.
 """
 from __future__ import annotations
 
@@ -16,20 +16,23 @@ from pydantic import BaseModel
 
 from agent import ToolRegistry, run_agent_loop
 from llm import ImagePart, Message, UsageLedger, get_client
+from llm.registry import DEFAULT_ENV_FILE, load_config, load_env_file
 
 pytestmark = pytest.mark.integration
+_KEY_ENV = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "openai-responses": "OPENAI_API_KEY"}
 
 
-def _live(spec_env: str, key_env: str, prefix: str, default: str | None = None):
-    model = os.environ.get(spec_env, default)
-    reason = None if os.environ.get(key_env) else f"{key_env} not set"
-    reason = reason or (None if model else f"{spec_env} not set")
-    return pytest.param(f"{prefix}:{model}", id=prefix, marks=pytest.mark.skipif(bool(reason), reason=reason or ""))
-
-
-LIVE = [_live("ANTHROPIC_TEST_MODEL", "ANTHROPIC_API_KEY", "anthropic", "claude-haiku-5-5"),
-        _live("OPENAI_TEST_MODEL", "OPENAI_API_KEY", "openai"),
-        _live("OPENAI_TEST_MODEL", "OPENAI_API_KEY", "openai-responses")]
+def _profiles():
+    load_env_file(DEFAULT_ENV_FILE)
+    params = []
+    for name, p in load_config().profiles.items():
+        if p.provider == "mock":
+            continue
+        key_env = p.api_key_env or _KEY_ENV[p.provider]
+        missing = not os.environ.get(key_env)
+        params.append(pytest.param(name, id=f"{name}[{p.provider}]",
+                                   marks=pytest.mark.skipif(missing, reason=f"{key_env} not set")))
+    return params
 
 
 class BudgetArgs(BaseModel):
@@ -41,8 +44,8 @@ class Answer(BaseModel):
     budget_usd: float
 
 
-@pytest.mark.parametrize("spec", LIVE)
-def test_live_tool_round_trip(spec):
+@pytest.mark.parametrize("profile_name", _profiles())
+def test_live_tool_round_trip(profile_name):
     calls: list[str] = []
     reg = ToolRegistry()
 
@@ -52,7 +55,7 @@ def test_live_tool_round_trip(spec):
         return {"case_id": case_id, "budget_usd": 187.5}
 
     ledger = UsageLedger()
-    client = get_client(spec, max_tokens=1024, ledger=ledger)
+    client = get_client(profile_name, ledger=ledger, cache_responses=False)
     result = run_agent_loop(
         client,
         [Message.system("You must call get_budget before answering. Never guess numbers."),
@@ -63,11 +66,11 @@ def test_live_tool_round_trip(spec):
     assert result.parsed == Answer(case_id="case_77", budget_usd=187.5)
     assert result.trace[0].ok and result.turns == 2
     assert result.usage.output_tokens > 0
-    print(f"\n[{spec}] {result.usage}\n{ledger.to_markdown(n_requests=1)}")
+    print(f"\n[{profile_name}] {result.usage}\n{ledger.to_markdown(n_requests=1)}")
 
 
-@pytest.mark.parametrize("spec", LIVE)
-def test_live_image_input(spec):
+@pytest.mark.parametrize("profile_name", _profiles())
+def test_live_image_input(profile_name):
     jpg = next((Path(__file__).resolve().parents[2] / "dataset" / "media").rglob("*.jpg"), None)
     if jpg is None:
         pytest.skip("dataset media not present")
@@ -75,6 +78,6 @@ def test_live_image_input(spec):
     class Seen(BaseModel):
         description: str
 
-    r = get_client(spec, max_tokens=512).chat(
+    r = get_client(profile_name, cache_responses=False).chat(
         [Message.user("Describe this ad image in one sentence.", ImagePart.from_path(jpg))], response_schema=Seen)
     assert r.parsed and len(r.parsed.description) > 10

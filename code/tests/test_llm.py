@@ -12,7 +12,7 @@ from pydantic import BaseModel
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from llm import (CachedClient, ContextLengthError, ImagePart, Message, RateLimitError,  # noqa: E402
-                 StructuredOutputError, ToolCall, ToolSpec, TransientError, Usage, UsageLedger, get_client)
+                 StructuredOutputError, ToolCall, ToolSpec, TransientError, Usage, UsageLedger, client_from_spec)
 from llm.anthropic_client import AnthropicClient  # noqa: E402
 from llm.base import classify_sdk_error, strict_json_schema  # noqa: E402
 from llm.mock_client import MockClient  # noqa: E402
@@ -233,14 +233,14 @@ def test_openai_quota_is_not_retried():
 # ----------------------------------------------------------------------------- shared layer
 def test_mock_retry_ledger_and_registry():
     ledger = UsageLedger()
-    m = get_client("mock", ledger=ledger)
+    m = client_from_spec("mock", ledger=ledger)
     m._script = [TransientError("boom"), RateLimitError("slow", retry_after=0.1), MockClient.text("done")]
     r = m.chat([Message.user("hello")])
     assert r.text == "done" and r.attempts == 3 and r.usage.total_tokens > 0
     md = ledger.to_markdown(n_requests=1, pricing={"mock:mock-1": {"input": 1.0, "output": 2.0}})
     assert "| mock | mock-1 | 1 |" in md and "Estimated cost per request" in md
     with pytest.raises(ValueError):
-        get_client("cohere:x")
+        client_from_spec("cohere:x")
 
 
 def test_message_validation():
@@ -400,7 +400,7 @@ def test_chat_base_url_from_env_and_key_required(monkeypatch):
     monkeypatch.setenv("OPENAI_BASE_URL", "http://localhost:8000/v1")
     c = OpenAIClient("m", api_key_env="GROQ_API_KEY")
     assert str(c._sdk.base_url).startswith("http://localhost:8000/v1") and c._sdk.api_key == "k"
-    c2 = get_client("openai:m", api_key="k", base_url="https://openrouter.example/api/v1")
+    c2 = client_from_spec("openai:m", api_key="k", base_url="https://openrouter.example/api/v1")
     assert str(c2._sdk.base_url).startswith("https://openrouter.example/api/v1")
 
 

@@ -22,16 +22,17 @@ _PASSTHROUGH_SKIP = {"max_tokens", "temperature", "tool_choice", "cache", "timeo
 class AnthropicClient(LLMClient):
     provider = "anthropic"
 
-    def __init__(self, model: str, *, api_key: str | None = None, sdk_client: Any = None, **kw: Any) -> None:
+    def __init__(self, model: str, *, api_key: str | None = None, api_key_env: str = API_KEY_ENV,
+                 base_url: str | None = None, sdk_client: Any = None, **kw: Any) -> None:
         super().__init__(model, **kw)
         if sdk_client is None:
             import anthropic  # lazy: only required when this provider is used
 
-            key = api_key or os.environ.get(API_KEY_ENV)
+            key = api_key or os.environ.get(api_key_env)
             if not key:
-                raise AuthError(f"{API_KEY_ENV} is not set; export it in your shell or .env (never in code)",
+                raise AuthError(f"{api_key_env} is not set; export it in your shell or .env (never in code)",
                                 provider=self.provider)
-            sdk_client = anthropic.Anthropic(api_key=key, max_retries=0)  # retries handled in base
+            sdk_client = anthropic.Anthropic(api_key=key, base_url=base_url, max_retries=0)  # retries handled in base
         self._sdk = sdk_client
 
     # ------------------------------------------------------------------ #

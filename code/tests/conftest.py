@@ -23,3 +23,12 @@ def no_network(request, monkeypatch):
     monkeypatch.setattr(socket.socket, "connect", guard)
     monkeypatch.setattr(socket, "create_connection", guard)
     monkeypatch.setattr(socket, "getaddrinfo", guard)
+
+
+@pytest.fixture(autouse=True)
+def fresh_registry():
+    """Each test sees models.yaml / LLM_CONFIG as they are now, not a cached copy."""
+    from llm import registry
+    registry.reset()
+    yield
+    registry.reset()

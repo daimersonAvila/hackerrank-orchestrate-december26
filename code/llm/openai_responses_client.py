@@ -1,7 +1,7 @@
 """OpenAI Responses API adapter (stateless: store=False, full history sent each turn).
 
-Use via get_client("openai-responses:<model>"). For OpenAI-compatible servers and the
-classic Chat Completions API, see openai_client.py ("openai:<model>").
+Selected with `provider: openai-responses` in config/models.yaml. For OpenAI-compatible servers and the
+classic Chat Completions API, see openai_client.py (`provider: openai`).
 """
 from __future__ import annotations
 
@@ -22,16 +22,17 @@ class OpenAIResponsesClient(LLMClient):
     _tag = "openai-responses"  # opaque replay tag (provider name is shared for pricing)
 
     def __init__(self, model: str, *, api_key: str | None = None, base_url: str | None = None,
-                 sdk_client: Any = None, **kw: Any) -> None:
+                 api_key_env: str = "OPENAI_API_KEY", sdk_client: Any = None, **kw: Any) -> None:
         super().__init__(model, **kw)
         if sdk_client is None:
             import openai  # lazy: only required when this provider is used
 
-            key = api_key or os.environ.get("OPENAI_API_KEY")
+            key = api_key or os.environ.get(api_key_env)
             if not key:
-                raise AuthError("OPENAI_API_KEY is not set; export it in your shell or .env (never in code)",
+                raise AuthError(f"{api_key_env} is not set; export it in your shell or .env (never in code)",
                                 provider=self.provider)
-            sdk_client = openai.OpenAI(api_key=key, base_url=base_url, max_retries=0)  # retries handled in base
+            sdk_client = openai.OpenAI(api_key=key, base_url=base_url or os.environ.get("OPENAI_BASE_URL"),
+                                       max_retries=0)  # retries handled in base
         self._sdk = sdk_client
 
     # ------------------------------------------------------------------ #
