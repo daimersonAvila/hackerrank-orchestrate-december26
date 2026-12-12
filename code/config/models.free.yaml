@@ -1,4 +1,6 @@
-# Free-tier profiles (no credit card). Select this file without editing code:
+# Free-tier profiles (no credit card). Compare the two free candidates with:
+#   python -m evals.compare --profiles agent_main,agent_alt --judge judge,judge_alt --sample 12
+# Select this file without editing code:
 #   PowerShell:  $env:LLM_CONFIG = "config/models.free.yaml"
 #   bash/zsh:    export LLM_CONFIG=config/models.free.yaml
 #
@@ -40,8 +42,29 @@ profiles:
     max_tokens: 2048
     client: {max_tokens_param: max_tokens}
 
+  agent_alt:
+    description: Second free candidate for evals.compare (separate daily quota from agent_main's model).
+    provider: openai
+    model: gemini-3.1-flash-lite
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai/
+    api_key_env: GEMINI_API_KEY
+    temperature: 0
+    max_tokens: 8192
+    client: {max_tokens_param: max_tokens, tool_schema_mode: compat,
+             signature_fallback: skip_thought_signature_validator}
+
   judge:
-    description: Evaluator judge. Same free model as the agent (cheaper, but less independent).
+    description: Evaluator judge. A different model from agent_main so it never grades itself.
+    provider: openai
+    model: gemini-3.1-flash-lite
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai/
+    api_key_env: GEMINI_API_KEY
+    temperature: 0
+    max_tokens: 4096
+    client: {max_tokens_param: max_tokens}
+
+  judge_alt:
+    description: Fallback judge for agent_alt (judge shares agent_alt's model, so it is skipped for it).
     provider: openai
     model: gemini-3.5-flash-lite
     base_url: https://generativelanguage.googleapis.com/v1beta/openai/
@@ -67,5 +90,6 @@ profiles:
   #   api_key_env: OLLAMA_API_KEY
   #   client: {max_tokens_param: max_tokens, structured_mode: json_object}
 
-pricing:
-  "openai:gemini-3.5-flash-lite": {input: 0.0, output: 0.0}   # free tier
+pricing:   # free tier: $0
+  "openai:gemini-3.5-flash-lite": {input: 0.0, output: 0.0}
+  "openai:gemini-3.1-flash-lite": {input: 0.0, output: 0.0}

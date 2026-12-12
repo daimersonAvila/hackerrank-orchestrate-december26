@@ -161,7 +161,7 @@ FORBIDDEN = re.compile(
     r"\b(anthropic|openai)\b|openai-responses|"                   # provider names
     r"AnthropicClient|OpenAIClient|OpenAIResponsesClient|client_from_spec|"  # bypassing profiles
     r"(ANTHROPIC|OPENAI)_API_KEY|sk-[A-Za-z0-9]", re.I)
-GUARDED = ["agent", "tools", "evaluation", "main.py"]
+GUARDED = ["agent", "tools", "evaluation", "evals", "main.py"]
 
 
 def test_no_model_or_provider_names_outside_the_registry():

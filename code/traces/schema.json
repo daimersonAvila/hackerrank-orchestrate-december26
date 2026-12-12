@@ -1,0 +1,813 @@
+{
+  "LLMCallEvent": {
+    "additionalProperties": false,
+    "properties": {
+      "attempts": {
+        "title": "Attempts",
+        "type": "integer"
+      },
+      "cached": {
+        "title": "Cached",
+        "type": "boolean"
+      },
+      "case_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Case Id"
+      },
+      "error": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/TraceError"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "kind": {
+        "const": "llm_call",
+        "default": "llm_call",
+        "title": "Kind",
+        "type": "string"
+      },
+      "latency_ms": {
+        "title": "Latency Ms",
+        "type": "integer"
+      },
+      "message_count": {
+        "title": "Message Count",
+        "type": "integer"
+      },
+      "messages": {
+        "items": {
+          "$ref": "#/$defs/TraceMessage"
+        },
+        "title": "Messages",
+        "type": "array"
+      },
+      "messages_prefix": {
+        "title": "Messages Prefix",
+        "type": "integer"
+      },
+      "model": {
+        "title": "Model",
+        "type": "string"
+      },
+      "options": {
+        "additionalProperties": true,
+        "title": "Options",
+        "type": "object"
+      },
+      "parent_call_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Parent Call Id"
+      },
+      "profile": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Profile"
+      },
+      "provider": {
+        "title": "Provider",
+        "type": "string"
+      },
+      "response": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/TraceResponse"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "response_schema": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Response Schema"
+      },
+      "run_id": {
+        "title": "Run Id",
+        "type": "string"
+      },
+      "schema_version": {
+        "const": "1.0",
+        "default": "1.0",
+        "title": "Schema Version",
+        "type": "string"
+      },
+      "seq": {
+        "title": "Seq",
+        "type": "integer"
+      },
+      "step": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Step"
+      },
+      "thread_id": {
+        "title": "Thread Id",
+        "type": "string"
+      },
+      "tools": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Tools",
+        "type": "array"
+      },
+      "ts": {
+        "title": "Ts",
+        "type": "string"
+      },
+      "usage": {
+        "$ref": "#/$defs/TraceUsage"
+      }
+    },
+    "required": [
+      "run_id",
+      "case_id",
+      "seq",
+      "ts",
+      "step",
+      "parent_call_id",
+      "profile",
+      "provider",
+      "model",
+      "thread_id",
+      "messages_prefix",
+      "messages",
+      "message_count",
+      "tools",
+      "response_schema",
+      "options",
+      "response",
+      "usage",
+      "latency_ms",
+      "attempts",
+      "cached",
+      "error"
+    ],
+    "title": "LLMCallEvent",
+    "type": "object"
+  },
+  "RunEndEvent": {
+    "additionalProperties": false,
+    "properties": {
+      "case_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Case Id"
+      },
+      "duration_ms": {
+        "title": "Duration Ms",
+        "type": "integer"
+      },
+      "error": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/TraceError"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "errors": {
+        "title": "Errors",
+        "type": "integer"
+      },
+      "final_parsed": {
+        "default": null,
+        "title": "Final Parsed"
+      },
+      "final_text": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Final Text"
+      },
+      "kind": {
+        "const": "run_end",
+        "default": "run_end",
+        "title": "Kind",
+        "type": "string"
+      },
+      "llm_calls": {
+        "title": "Llm Calls",
+        "type": "integer"
+      },
+      "parent_call_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Parent Call Id"
+      },
+      "run_id": {
+        "title": "Run Id",
+        "type": "string"
+      },
+      "schema_version": {
+        "const": "1.0",
+        "default": "1.0",
+        "title": "Schema Version",
+        "type": "string"
+      },
+      "seq": {
+        "title": "Seq",
+        "type": "integer"
+      },
+      "status": {
+        "enum": [
+          "ok",
+          "error"
+        ],
+        "title": "Status",
+        "type": "string"
+      },
+      "step": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Step"
+      },
+      "tool_calls": {
+        "title": "Tool Calls",
+        "type": "integer"
+      },
+      "ts": {
+        "title": "Ts",
+        "type": "string"
+      },
+      "usage": {
+        "$ref": "#/$defs/TraceUsage"
+      },
+      "usage_by_profile": {
+        "additionalProperties": {
+          "$ref": "#/$defs/TraceUsage"
+        },
+        "title": "Usage By Profile",
+        "type": "object"
+      }
+    },
+    "required": [
+      "run_id",
+      "case_id",
+      "seq",
+      "ts",
+      "step",
+      "parent_call_id",
+      "status",
+      "duration_ms",
+      "llm_calls",
+      "tool_calls",
+      "errors",
+      "usage",
+      "usage_by_profile",
+      "final_text",
+      "error"
+    ],
+    "title": "RunEndEvent",
+    "type": "object"
+  },
+  "RunStartEvent": {
+    "additionalProperties": false,
+    "properties": {
+      "case_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Case Id"
+      },
+      "kind": {
+        "const": "run_start",
+        "default": "run_start",
+        "title": "Kind",
+        "type": "string"
+      },
+      "metadata": {
+        "additionalProperties": true,
+        "title": "Metadata",
+        "type": "object"
+      },
+      "parent_call_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Parent Call Id"
+      },
+      "run_id": {
+        "title": "Run Id",
+        "type": "string"
+      },
+      "schema_version": {
+        "const": "1.0",
+        "default": "1.0",
+        "title": "Schema Version",
+        "type": "string"
+      },
+      "seq": {
+        "title": "Seq",
+        "type": "integer"
+      },
+      "step": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Step"
+      },
+      "ts": {
+        "title": "Ts",
+        "type": "string"
+      }
+    },
+    "required": [
+      "run_id",
+      "case_id",
+      "seq",
+      "ts",
+      "step",
+      "parent_call_id",
+      "metadata"
+    ],
+    "title": "RunStartEvent",
+    "type": "object"
+  },
+  "ToolCallEvent": {
+    "additionalProperties": false,
+    "properties": {
+      "arguments": {
+        "additionalProperties": true,
+        "title": "Arguments",
+        "type": "object"
+      },
+      "call_id": {
+        "title": "Call Id",
+        "type": "string"
+      },
+      "case_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Case Id"
+      },
+      "duration_ms": {
+        "title": "Duration Ms",
+        "type": "integer"
+      },
+      "error": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Error"
+      },
+      "images": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Images",
+        "type": "array"
+      },
+      "kind": {
+        "const": "tool_call",
+        "default": "tool_call",
+        "title": "Kind",
+        "type": "string"
+      },
+      "name": {
+        "title": "Name",
+        "type": "string"
+      },
+      "ok": {
+        "title": "Ok",
+        "type": "boolean"
+      },
+      "parent_call_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Parent Call Id"
+      },
+      "result": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Result"
+      },
+      "result_truncated": {
+        "title": "Result Truncated",
+        "type": "boolean"
+      },
+      "run_id": {
+        "title": "Run Id",
+        "type": "string"
+      },
+      "schema_version": {
+        "const": "1.0",
+        "default": "1.0",
+        "title": "Schema Version",
+        "type": "string"
+      },
+      "seq": {
+        "title": "Seq",
+        "type": "integer"
+      },
+      "step": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Step"
+      },
+      "ts": {
+        "title": "Ts",
+        "type": "string"
+      }
+    },
+    "required": [
+      "run_id",
+      "case_id",
+      "seq",
+      "ts",
+      "step",
+      "parent_call_id",
+      "call_id",
+      "name",
+      "arguments",
+      "ok",
+      "result",
+      "result_truncated",
+      "images",
+      "error",
+      "duration_ms"
+    ],
+    "title": "ToolCallEvent",
+    "type": "object"
+  },
+  "TraceError": {
+    "additionalProperties": false,
+    "properties": {
+      "message": {
+        "title": "Message",
+        "type": "string"
+      },
+      "retryable": {
+        "default": false,
+        "title": "Retryable",
+        "type": "boolean"
+      },
+      "status": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Status"
+      },
+      "type": {
+        "title": "Type",
+        "type": "string"
+      }
+    },
+    "required": [
+      "type",
+      "message"
+    ],
+    "title": "TraceError",
+    "type": "object"
+  },
+  "TraceEvent": {
+    "discriminator": {
+      "mapping": {
+        "llm_call": "#/$defs/LLMCallEvent",
+        "run_end": "#/$defs/RunEndEvent",
+        "run_start": "#/$defs/RunStartEvent",
+        "tool_call": "#/$defs/ToolCallEvent"
+      },
+      "propertyName": "kind"
+    },
+    "oneOf": [
+      {
+        "$ref": "#/$defs/RunStartEvent"
+      },
+      {
+        "$ref": "#/$defs/LLMCallEvent"
+      },
+      {
+        "$ref": "#/$defs/ToolCallEvent"
+      },
+      {
+        "$ref": "#/$defs/RunEndEvent"
+      }
+    ],
+    "title": "Event"
+  },
+  "TraceMessage": {
+    "additionalProperties": false,
+    "properties": {
+      "content": {
+        "items": {
+          "$ref": "#/$defs/TracePart"
+        },
+        "title": "Content",
+        "type": "array"
+      },
+      "is_error": {
+        "default": false,
+        "title": "Is Error",
+        "type": "boolean"
+      },
+      "role": {
+        "enum": [
+          "system",
+          "user",
+          "assistant",
+          "tool"
+        ],
+        "title": "Role",
+        "type": "string"
+      },
+      "tool_call_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Tool Call Id"
+      },
+      "tool_calls": {
+        "items": {
+          "$ref": "#/$defs/TraceToolCall"
+        },
+        "title": "Tool Calls",
+        "type": "array"
+      }
+    },
+    "required": [
+      "role"
+    ],
+    "title": "TraceMessage",
+    "type": "object"
+  },
+  "TracePart": {
+    "additionalProperties": false,
+    "properties": {
+      "bytes": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Bytes"
+      },
+      "media_type": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Media Type"
+      },
+      "sha256": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Sha256"
+      },
+      "source_ref": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Source Ref"
+      },
+      "text": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Text"
+      },
+      "type": {
+        "enum": [
+          "text",
+          "image"
+        ],
+        "title": "Type",
+        "type": "string"
+      }
+    },
+    "required": [
+      "type"
+    ],
+    "title": "TracePart",
+    "type": "object"
+  },
+  "TraceResponse": {
+    "additionalProperties": false,
+    "properties": {
+      "parsed": {
+        "default": null,
+        "title": "Parsed"
+      },
+      "stop_reason": {
+        "title": "Stop Reason",
+        "type": "string"
+      },
+      "text": {
+        "title": "Text",
+        "type": "string"
+      },
+      "tool_calls": {
+        "items": {
+          "$ref": "#/$defs/TraceToolCall"
+        },
+        "title": "Tool Calls",
+        "type": "array"
+      }
+    },
+    "required": [
+      "text",
+      "tool_calls",
+      "stop_reason"
+    ],
+    "title": "TraceResponse",
+    "type": "object"
+  },
+  "TraceToolCall": {
+    "additionalProperties": false,
+    "properties": {
+      "arguments": {
+        "additionalProperties": true,
+        "title": "Arguments",
+        "type": "object"
+      },
+      "id": {
+        "title": "Id",
+        "type": "string"
+      },
+      "name": {
+        "title": "Name",
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "arguments"
+    ],
+    "title": "TraceToolCall",
+    "type": "object"
+  },
+  "TraceUsage": {
+    "additionalProperties": false,
+    "properties": {
+      "cache_read_tokens": {
+        "default": 0,
+        "title": "Cache Read Tokens",
+        "type": "integer"
+      },
+      "cache_write_tokens": {
+        "default": 0,
+        "title": "Cache Write Tokens",
+        "type": "integer"
+      },
+      "input_tokens": {
+        "default": 0,
+        "title": "Input Tokens",
+        "type": "integer"
+      },
+      "output_tokens": {
+        "default": 0,
+        "title": "Output Tokens",
+        "type": "integer"
+      }
+    },
+    "title": "TraceUsage",
+    "type": "object"
+  }
+}

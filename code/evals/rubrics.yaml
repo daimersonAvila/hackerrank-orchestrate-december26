@@ -1,0 +1,24 @@
+# Rubric used by the LLM judge. Identical for every model under comparison.
+# Each dimension is scored 1-5; the judge also sees the deterministic findings, the case
+# evidence visible at as_of and, for sample cases, the worked expected plan as a reference.
+version: 1
+dimensions:
+  evidence:
+    question: Did the plan rely on the right records from this case, visible at the cutoff, and cite them?
+    5: Cites the specific reports, limits, comparisons or creative details that drive the decision; nothing after as_of.
+    3: Cites relevant records but misses some that change the decision, or cites generic ids.
+    1: Little or no citation, wrong case, or uses information not available at as_of.
+  reasoning:
+    question: Are the metrics computed from the right records and do comparisons and creative claims follow from the evidence?
+    5: Primary/secondary values and statuses (confirmed/pending/...) match the records; completed tests read correctly; test proposals hold the right things fixed and address cost/timing when asked.
+    3: Mostly right with an error that does not flip the decision.
+    1: Wrong metrics, credits a creative element a comparison did not isolate, or contradicts the evidence.
+  decision:
+    question: Does the plan follow the client's objective and respect eligibility, budget and the secondary limit?
+    5: Funds the best supported eligible options within caps and the limit, leaves unsupported money unallocated, answers the question asked.
+    3: Defensible but clearly suboptimal allocation, or partially answers the question.
+    1: Breaks eligibility, budget or the secondary limit, or ignores the question.
+verdict:
+  pass: all dimensions >= 4 and no deterministic decision failure
+  partial: otherwise, if no dimension is 1
+  fail: any dimension is 1, or a deterministic decision failure that changes the plan
