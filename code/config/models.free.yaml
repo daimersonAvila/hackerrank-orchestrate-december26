@@ -1,0 +1,68 @@
+# Free-tier profiles (no credit card). Select this file without editing code:
+#   PowerShell:  $env:LLM_CONFIG = "config/models.free.yaml"
+#   bash/zsh:    export LLM_CONFIG=config/models.free.yaml
+#
+# Default: Google Gemini API free tier through its OpenAI-compatible endpoint (one key from
+# Google AI Studio -> GEMINI_API_KEY). Free tiers are rate limited per project (a few requests
+# per minute, a few hundred per day for Flash-Lite models), so concurrency is kept at 1, the
+# response cache is on, and 429s are retried with backoff. Model IDs change often: copy the
+# exact ID from AI Studio / the provider console if a call returns 404.
+
+defaults:
+  max_retries: 8          # free tiers answer 429 often; base client waits retry-after
+  max_concurrency: 1
+  cache: true
+  cache_dir: .llm_cache
+
+profiles:
+  agent_main:
+    description: Planner on the Gemini free tier.
+    provider: openai
+    model: gemini-3.5-flash-lite
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai/
+    api_key_env: GEMINI_API_KEY
+    temperature: 0
+    max_tokens: 8192
+    # compat tool schemas avoid keywords Gemini rejects; if tools + response schema still get a 400,
+    # the client retries once with the schema in the prompt and stays in that mode (compat_fallback)
+    client: {max_tokens_param: max_tokens, tool_schema_mode: compat}
+
+  vision:
+    description: inspect_creative on the Gemini free tier (accepts images).
+    provider: openai
+    model: gemini-3.5-flash-lite
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai/
+    api_key_env: GEMINI_API_KEY
+    temperature: 0
+    max_tokens: 2048
+    client: {max_tokens_param: max_tokens}
+
+  judge:
+    description: Evaluator judge. Same free model as the agent (cheaper, but less independent).
+    provider: openai
+    model: gemini-3.5-flash-lite
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai/
+    api_key_env: GEMINI_API_KEY
+    temperature: 0
+    max_tokens: 4096
+    client: {max_tokens_param: max_tokens}
+
+  # --- Alternatives (uncomment and point a profile at them) ---------------------------------
+  # Groq free plan (GROQ_API_KEY from console.groq.com; vision model example from its docs):
+  # groq_vision:
+  #   provider: openai
+  #   model: qwen/qwen3.6-27b
+  #   base_url: https://api.groq.com/openai/v1
+  #   api_key_env: GROQ_API_KEY
+  #   client: {max_tokens_param: max_tokens, structured_mode: json_object}
+  #
+  # Ollama on your own PC (free, no limits, needs a capable GPU; any key value works):
+  # local:
+  #   provider: openai
+  #   model: <a model you pulled, e.g. a vision-capable one for inspect_creative>
+  #   base_url: http://localhost:11434/v1
+  #   api_key_env: OLLAMA_API_KEY
+  #   client: {max_tokens_param: max_tokens, structured_mode: json_object}
+
+pricing:
+  "openai:gemini-3.5-flash-lite": {input: 0.0, output: 0.0}   # free tier

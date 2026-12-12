@@ -1,0 +1,61 @@
+# Model profiles. The agent, the tools and the evaluator refer ONLY to profile names;
+# provider and model names live here. API keys are never written here: each provider reads
+# its key from an environment variable (see .env.example).
+#
+# Profile fields
+#   provider      anthropic | openai (Chat Completions, also OpenAI-compatible servers)
+#                 | openai-responses | mock
+#   model         provider model id
+#   temperature   null = not sent. The current Anthropic API accepts no temperature (a warning
+#                 is shown if you set one); OpenAI reasoning models reject it too.
+#   max_tokens    output token cap per call
+#   api_key_env   env var holding the key (default ANTHROPIC_API_KEY / OPENAI_API_KEY)
+#   base_url      only for OpenAI-compatible servers (or set OPENAI_BASE_URL)
+#   cache         true = reuse identical responses from defaults.cache_dir
+#   client        adapter constructor options, e.g. {structured_mode: json_object}
+#   options       default per-call options, e.g. {effort: low} (Anthropic) or {reasoning_effort: low} (OpenAI)
+#   max_retries / max_concurrency   override defaults
+#
+# Switch the whole config without editing this file: LLM_CONFIG=config/other.yaml
+
+defaults:
+  max_retries: 5
+  max_concurrency: 8
+  cache: true              # re-runs of identical requests are free and reproducible
+  cache_dir: .llm_cache    # relative to code/
+
+profiles:
+  agent_main:
+    description: Plans each campaign request (tool loop + structured plan).
+    provider: anthropic
+    model: claude-sonnet-5-5
+    temperature: null
+    max_tokens: 8192
+
+  vision:
+    description: inspect_creative — reads images and video frames.
+    provider: anthropic
+    model: claude-sonnet-5-5
+    max_tokens: 2048
+
+  judge:
+    description: LLM judge used by the evaluator (kept on a different model than agent_main).
+    provider: anthropic
+    model: claude-opus-5-5
+    max_tokens: 4096
+    cache: true
+
+  # Example: any OpenAI-compatible server (vLLM, Ollama, OpenRouter...)
+  # local_agent:
+  #   provider: openai
+  #   model: <model-id>
+  #   base_url: http://localhost:8000/v1
+  #   api_key_env: LOCAL_LLM_API_KEY
+  #   temperature: 0
+  #   client: {max_tokens_param: max_tokens, structured_mode: json_object}
+
+# USD per million tokens, keyed "provider:model". Copy the current numbers from each
+# provider's pricing page before writing evaluation/usage_report.md; models without a
+# price show "n/a" there.
+pricing: {}
+  # anthropic:claude-sonnet-5-5: {input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0}
