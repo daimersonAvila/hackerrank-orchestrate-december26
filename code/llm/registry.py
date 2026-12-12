@@ -1,4 +1,10 @@
-"""Build clients from a spec string such as "anthropic:<model>", "openai:<model>" or "mock".
+"""Build clients from a spec string:
+
+    "anthropic:<model>"         Anthropic Messages API
+    "openai:<model>"            OpenAI Chat Completions (or any OpenAI-compatible server: pass base_url=
+                                or set OPENAI_BASE_URL)
+    "openai-responses:<model>"  OpenAI Responses API
+    "mock[:<name>]"             offline scripted client
 
 API keys come from the environment (ANTHROPIC_API_KEY / OPENAI_API_KEY), never from code.
 The default spec comes from LLM_MODEL when get_client() is called without one.
@@ -47,4 +53,8 @@ def get_client(spec: str | None = None, **kw: Any) -> LLMClient:
         from .openai_client import OpenAIClient
 
         return OpenAIClient(model, **kw)
-    raise ValueError(f"Unknown provider {provider!r}; expected anthropic, openai or mock")
+    if provider == "openai-responses":
+        from .openai_responses_client import OpenAIResponsesClient
+
+        return OpenAIResponsesClient(model, **kw)
+    raise ValueError(f"Unknown provider {provider!r}; expected anthropic, openai, openai-responses or mock")

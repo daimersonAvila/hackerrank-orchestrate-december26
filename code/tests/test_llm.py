@@ -16,7 +16,7 @@ from llm import (CachedClient, ContextLengthError, ImagePart, Message, RateLimit
 from llm.anthropic_client import AnthropicClient  # noqa: E402
 from llm.base import classify_sdk_error, strict_json_schema  # noqa: E402
 from llm.mock_client import MockClient  # noqa: E402
-from llm.openai_client import OpenAIClient  # noqa: E402
+from llm.openai_responses_client import OpenAIResponsesClient  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -73,7 +73,7 @@ def anthropic_client(responses, seen, **kw):
 def openai_client(responses, seen, **kw):
     import openai
     sdk = openai.OpenAI(api_key="test", max_retries=0, http_client=transport(responses, seen, kw.pop("headers", None)))
-    return OpenAIClient("gpt-test", sdk_client=sdk, ledger=UsageLedger(), sleep=lambda s: None, **kw)
+    return OpenAIResponsesClient("gpt-test", sdk_client=sdk, ledger=UsageLedger(), sleep=lambda s: None, **kw)
 
 
 def a_msg(content, stop="end_turn", usage=None):
@@ -165,7 +165,7 @@ def test_anthropic_context_error_not_retried():
     assert len(seen) == 1
 
 
-# ----------------------------------------------------------------------------- OpenAI
+# ----------------------------------------------------------------------------- OpenAI Responses API
 def test_openai_request_shape_and_tool_call_response():
     seen: list[dict] = []
     body = o_resp([{"type": "reasoning", "id": "rs_1", "summary": []},  # no encrypted content -> not replayed
@@ -372,3 +372,59 @@ def test_anthropic_tool_round_trip_through_agent_loop():
     assert json.loads(tr["content"][0]["text"]) == {"case_id": "case_01", "budget_usd": 180}
     assert seen[1]["output_config"]["format"]["type"] == "json_schema"
     assert result.usage.input_tokens == 200 and result.usage.cache_read_tokens == 100
+
+
+# ----------------------------------------------------------------------------- OpenAI Chat Completions: config knobs
+def chat_client(responses, seen, **kw):
+    import openai
+    from llm.openai_client import OpenAIClient
+    base_url = kw.pop("base_url", "https://compat.example/v1")
+    sdk = openai.OpenAI(api_key="test", max_retries=0, base_url=base_url, http_client=transport(responses, seen))
+    return OpenAIClient("local-model", sdk_client=sdk, ledger=UsageLedger(), sleep=lambda s: None, **kw)
+
+
+def chat_body(content):
+    return {"id": "c", "object": "chat.completion", "created": 0, "model": "local-model",
+            "choices": [{"index": 0, "finish_reason": "stop", "logprobs": None,
+                         "message": {"role": "assistant", "content": content, "refusal": None}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}}
+
+
+def test_chat_base_url_from_env_and_key_required(monkeypatch):
+    from llm import AuthError
+    from llm.openai_client import OpenAIClient
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    with pytest.raises(AuthError, match="OPENAI_API_KEY is not set"):
+        OpenAIClient("m")
+    monkeypatch.setenv("GROQ_API_KEY", "k")
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://localhost:8000/v1")
+    c = OpenAIClient("m", api_key_env="GROQ_API_KEY")
+    assert str(c._sdk.base_url).startswith("http://localhost:8000/v1") and c._sdk.api_key == "k"
+    c2 = get_client("openai:m", api_key="k", base_url="https://openrouter.example/api/v1")
+    assert str(c2._sdk.base_url).startswith("https://openrouter.example/api/v1")
+
+
+def test_chat_wire_format_details():
+    seen: list[dict] = []
+    c = chat_client([(200, chat_body("ok"))], seen, system_role="developer", max_tokens_param="max_tokens")
+    c.chat(history(), tools=[QUERY], temperature=0.2, seed=7)
+    req = seen[0]
+    assert req["messages"][0] == {"role": "developer", "content": "You plan ad budgets."}
+    assert req["messages"][1] == {"role": "user", "content": "Plan case_01"}  # text-only -> plain string
+    asst = req["messages"][2]
+    assert asst["tool_calls"][0]["function"]["arguments"] == '{"case_id": "case_01"}'  # JSON string
+    assert req["messages"][3] == {"role": "tool", "tool_call_id": "toolu_1", "content": '{"rows": 2}'}
+    assert req["messages"][4]["content"][1]["image_url"]["url"].startswith("data:image/png;base64,")
+    assert req["max_tokens"] == 4096 and "max_completion_tokens" not in req
+    assert req["temperature"] == 0.2 and req["seed"] == 7
+
+
+@pytest.mark.parametrize("mode", ["json_object", "prompt"])
+def test_chat_structured_fallbacks_for_compatible_servers(mode):
+    seen: list[dict] = []
+    c = chat_client([(200, chat_body("```json\n" + json.dumps(PLAN) + "\n```"))], seen, structured_mode=mode)
+    r = c.chat([Message.system("Plan."), Message.user("go")], response_schema=Plan)
+    assert r.parsed == Plan.model_validate(PLAN)  # code fences tolerated
+    sys_msg = seen[0]["messages"][0]["content"]
+    assert sys_msg.startswith("Plan.") and '"unallocated_budget_usd"' in sys_msg
+    assert seen[0].get("response_format") == ({"type": "json_object"} if mode == "json_object" else None)
