@@ -66,6 +66,15 @@ class MockClient(LLMClient):
             resp.usage = Usage(input_tokens=sent // 4 + 1, output_tokens=out // 4 + 1)
         return resp
 
+    # ---- scripting after construction (e.g. a mock built by get_client from models.yaml) ----
+    def queue(self, *steps: Step) -> "MockClient":
+        self._script.extend(steps)
+        return self
+
+    def respond_with(self, responder: Responder) -> "MockClient":
+        self._responder = responder
+        return self
+
     # ---- inspection ------------------------------------------------------
     @property
     def remaining(self) -> int:

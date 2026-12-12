@@ -13,7 +13,9 @@ from typing import Any, Callable
 
 from pydantic import BaseModel, ValidationError
 
-from llm import ImagePart, LLMClient, LLMResponse, Message, ToolCall, ToolSpec, Usage
+from llm import ImagePart, LLMClient, LLMResponse, Message, ToolCall, ToolSpec, Usage, get_client
+
+AGENT_PROFILE = "agent_main"  # model profile in config/models.yaml
 
 
 class AgentLoopError(RuntimeError):
@@ -123,16 +125,21 @@ def _render(content: Any) -> str:
     return json.dumps(content, ensure_ascii=False, default=str)
 
 
-def run_agent_loop(client: LLMClient, messages: list[Message], tools: ToolRegistry,
+def run_agent_loop(client: LLMClient | str, messages: list[Message], tools: ToolRegistry,
                    response_schema: type[BaseModel] | None = None, *, max_turns: int = 12,
                    max_result_chars: int = 20_000, **opts: Any) -> AgentResult:
     """Loop until the model answers without tool calls.
+
+    `client` is a profile name from config/models.yaml (normally AGENT_PROFILE) or an
+    already-built LLMClient (tests inject a MockClient this way).
 
     The last allowed turn is sent with tool_choice="none" so the model must answer.
     Raises AgentLoopError (carrying the partial result) if it still asks for tools.
     """
     if max_turns < 1:
         raise ValueError("max_turns must be >= 1")
+    if isinstance(client, str):
+        client = get_client(client)
     history = list(messages)
     specs = tools.specs()
     trace: list[TraceStep] = []
